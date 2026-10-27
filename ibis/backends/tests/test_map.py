@@ -12,6 +12,7 @@ from ibis.backends.tests.errors import (
     Py4JJavaError,
     PyAthenaOperationalError,
 )
+from ibis.conftest import IS_PYFLINK_1X
 
 np = pytest.importorskip("numpy")
 pd = pytest.importorskip("pandas")
@@ -380,13 +381,14 @@ keys = pytest.mark.parametrize(
                     "clickhouse", reason="only supports str,int,bool,timestamp keys"
                 ),
                 mark_notyet_postgres,
+                mark_notyet_snowflake,
+                pytest.mark.notimpl(["risingwave"], raises=PsycoPg2InternalError),
                 pytest.mark.notyet(
                     ["flink"],
+                    condition=IS_PYFLINK_1X,
                     raises=Py4JJavaError,
                     reason="does not support selecting struct key from map",
                 ),
-                mark_notyet_snowflake,
-                pytest.mark.notimpl(["risingwave"], raises=PsycoPg2InternalError),
             ],
             id="struct",
         ),
@@ -435,6 +437,7 @@ def test_map_get_all_types(con, keys, values):
 @mark_notyet_datafusion
 @pytest.mark.notyet(
     ["flink"],
+    condition=IS_PYFLINK_1X,
     raises=Py4JJavaError,
     # the map is fine; the struct default isn't, as in `test_field_access_after_case`
     reason="Flink 1.x's Calcite can't type a struct literal as a COALESCE operand",
@@ -455,6 +458,7 @@ def test_map_get_struct_value_with_default(con):
 )
 @pytest.mark.notyet(
     ["flink"],
+    condition=IS_PYFLINK_1X,
     raises=Py4JJavaError,
     reason="Flink 1.x can't infer the type of a map of cast structs",
 )
