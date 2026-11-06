@@ -26,14 +26,13 @@ from ibis.backends.sql.rewrites import (
     empty_in_values_right_side,
     lower_bucket,
     lower_capitalize,
-    lower_pivot_longer,
     lower_sample,
     one_to_zero_index,
     sqlize,
 )
 from ibis.config import options
 from ibis.expr.operations.udf import InputType
-from ibis.expr.rewrites import lower_stringslice
+from ibis.expr.rewrites import lower_pivot_longer, lower_stringslice
 from ibis.util import get_subclasses
 
 try:

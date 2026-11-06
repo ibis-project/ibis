@@ -30,7 +30,7 @@ from ibis.backends.sql.rewrites import (
 )
 from ibis.common.patterns import replace
 from ibis.common.temporal import DateUnit, IntervalUnit, TimestampUnit, TimeUnit
-from ibis.expr.rewrites import p
+from ibis.expr.rewrites import lower_pivot_longer, p
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -127,7 +127,7 @@ def pivot_longer_to_unpivot(_, **kwargs):
     """Use BigQuery's native `UNPIVOT` when it can express the pivot."""
     if _can_unpivot(_):
         return _
-    return _.to_generic().op()
+    return lower_pivot_longer.match(_, {})
 
 
 class BigQueryCompiler(SQLGlotCompiler):

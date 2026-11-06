@@ -2057,6 +2057,13 @@ def test_pivot_longer_stale_pivot_column_reference():
         expr.filter(t.value > 0)
 
 
+def test_pivot_longer_values_transform_other_table():
+    t = ibis.table(dict(k="string", a="int64"), name="t")
+    other = ibis.table(dict(z="int64"), name="other")
+    with pytest.raises(IntegrityError):
+        t.pivot_longer(["a"], values_transform=lambda c: c + other.z)
+
+
 def test_pivot_wider():
     fish = ibis.table({"fish": "int", "station": "string", "seen": "int"}, name="fish")
     res = fish.pivot_wider(

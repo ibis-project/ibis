@@ -538,32 +538,41 @@ class PivotLonger(Relation):
             {k: v for k, v in self.parent.fields.items() if k not in self.pivot_columns}
         )
 
-    def to_generic(self):
-        """Expand into the backend-agnostic struct/array/unnest implementation."""
-        from ibis.expr.types import array, struct
-
-        parent = self.parent.to_expr()
-
-        pieces = []
-        for col in self.pivot_columns:
-            row = {
-                name: value.to_expr()
-                for name, value in zip(self.names_to, self.names[col])
-            }
-            row[self.values_to] = self.pivot_values[col].to_expr()
-            pieces.append(struct(row))
-
-        keep = [name for name in parent.columns if name not in self.pivot_columns]
-        result = parent.select(*keep, __pivoted__=array(pieces).unnest()).unpack(
-            "__pivoted__"
+    def __init__(
+        self,
+        parent,
+        pivot_columns,
+        names_to,
+        values_to,
+        names,
+        pivot_values,
+        values_drop_na,
+    ):
+        _check_integrity(
+            [*itertools.chain.from_iterable(names.values()), *pivot_values.values()],
+            {parent},
         )
-        if self.values_drop_na:
-            result = result.drop_null(self.values_to)
-        return result
+        super().__init__(
+            parent=parent,
+            pivot_columns=pivot_columns,
+            names_to=names_to,
+            values_to=values_to,
+            names=names,
+            pivot_values=pivot_values,
+            values_drop_na=values_drop_na,
+        )
 
     @attribute
     def schema(self):
-        return self.to_generic().schema()
+        fields = {k: v.dtype for k, v in self.values.items()}
+        for i, name in enumerate(self.names_to):
+            fields[name] = dt.highest_precedence(
+                names[i].dtype for names in self.names.values()
+            )
+        fields[self.values_to] = dt.highest_precedence(
+            v.dtype for v in self.pivot_values.values()
+        )
+        return Schema(fields)
 
 
 # TODO(kszucs): support t.select(*t) syntax by implementing Table.__iter__()
