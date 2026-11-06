@@ -4244,22 +4244,12 @@ class Table(Expr, FixedTextJupyterMixin):
             deferred expression.
         values_drop_na
             If `True`, drop rows where the resulting `values_to` column is
-            `NULL`. Rows are kept by default, unlike BigQuery's own `UNPIVOT`
-            (see Notes).
+            `NULL`.
 
         Returns
         -------
         Table
             Pivoted table
-
-        Notes
-        -----
-        On BigQuery, a single-column `names_to` compiles to a native
-        `UNPIVOT` instead of the generic unnest-based implementation used on
-        other backends; output is identical either way. BigQuery's own
-        `UNPIVOT` excludes `NULL` values by default, but `pivot_longer` keeps
-        them by default (`values_drop_na=False`) to stay consistent across
-        backends. Set `values_drop_na=True` for `EXCLUDE NULLS` behavior.
 
         Examples
         --------
