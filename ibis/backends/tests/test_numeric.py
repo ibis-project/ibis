@@ -21,6 +21,7 @@ from ibis.backends.tests.errors import (
     GoogleBadRequest,
     ImpalaHiveServer2Error,
     MySQLOperationalError,
+    MySQLProgrammingError,
     OracleDatabaseError,
     PsycoPg2InternalError,
     PsycoPgDivisionByZero,
@@ -399,7 +400,7 @@ def test_numeric_literal(con, backend, expr, expected_types):
             },
             marks=[
                 pytest.mark.notimpl(["exasol"], raises=ExaQueryError),
-                pytest.mark.notimpl(["mysql"], raises=MySQLOperationalError),
+                pytest.mark.notimpl(["mysql"], raises=MySQLProgrammingError),
                 pytest.mark.notimpl(
                     ["singlestoredb"], raises=SingleStoreDBOperationalError
                 ),
@@ -762,7 +763,10 @@ def test_decimal_literal(con, backend, expr, expected_types, expected_result):
 @pytest.mark.notimpl(
     ["flink"], raises=(com.OperationNotDefinedError, NotImplementedError)
 )
-@pytest.mark.notimpl(["mysql"], raises=(MySQLOperationalError, NotImplementedError))
+@pytest.mark.notimpl(
+    ["mysql"],
+    raises=(MySQLOperationalError, MySQLProgrammingError, NotImplementedError),
+)
 @pytest.mark.notimpl(
     ["singlestoredb"], raises=(SingleStoreDBOperationalError, NotImplementedError)
 )
@@ -1590,7 +1594,6 @@ def test_bitwise_columns(backend, con, alltypes, df, op, left_fn, right_fn):
         param(rshift, lambda t: t.int_col, lambda _: 3, id="rshift_col_scalar"),
     ],
 )
-@pytest.mark.notyet(["athena"], raises=PyAthenaOperationalError)
 @pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError)
 @pytest.mark.never(
     ["materialize"],
@@ -1629,14 +1632,12 @@ def test_bitwise_shift(backend, alltypes, df, op, left_fn, right_fn):
             lshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
-                pytest.mark.notyet(["athena"], raises=PyAthenaOperationalError),
             ],
         ),
         param(
             rshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
-                pytest.mark.notyet(["athena"], raises=PyAthenaOperationalError),
             ],
         ),
     ],
