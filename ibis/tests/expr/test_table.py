@@ -2042,6 +2042,21 @@ def test_pivot_longer_no_match():
         )
 
 
+def test_pivot_longer_expr_names_are_comparable():
+    t = ibis.table(dict(k="string", a="int64", b="int64"), name="t")
+    p1 = t.pivot_longer(["a", "b"], names_transform=ibis.literal)
+    p2 = t.pivot_longer(["a", "b"], names_transform=ibis.literal)
+    assert p1.equals(p2)
+    assert p1.union(p2).schema() == p1.schema()
+
+
+def test_pivot_longer_stale_pivot_column_reference():
+    t = ibis.table(dict(k="string", value="int64", other="int64"), name="t")
+    expr = t.pivot_longer(["value", "other"])
+    with pytest.raises(IntegrityError):
+        expr.filter(t.value > 0)
+
+
 def test_pivot_wider():
     fish = ibis.table({"fish": "int", "station": "string", "seen": "int"}, name="fish")
     res = fish.pivot_wider(

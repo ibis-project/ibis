@@ -528,13 +528,15 @@ class PivotLonger(Relation):
     pivot_columns: VarTuple[str]
     names_to: VarTuple[str]
     values_to: str
-    names: FrozenOrderedDict[str, VarTuple[Any]]
+    names: FrozenOrderedDict[str, VarTuple[Value]]
     pivot_values: FrozenOrderedDict[str, Value]
     values_drop_na: bool = False
 
     @attribute
     def values(self):
-        return self.parent.fields
+        return FrozenOrderedDict(
+            {k: v for k, v in self.parent.fields.items() if k not in self.pivot_columns}
+        )
 
     def to_generic(self):
         """Expand into the backend-agnostic struct/array/unnest implementation."""
@@ -544,7 +546,10 @@ class PivotLonger(Relation):
 
         pieces = []
         for col in self.pivot_columns:
-            row = dict(zip(self.names_to, self.names[col]))
+            row = {
+                name: value.to_expr()
+                for name, value in zip(self.names_to, self.names[col])
+            }
             row[self.values_to] = self.pivot_values[col].to_expr()
             pieces.append(struct(row))
 
