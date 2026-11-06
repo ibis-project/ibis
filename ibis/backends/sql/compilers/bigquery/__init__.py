@@ -106,17 +106,28 @@ def _force_quote_table(table: sge.Table) -> sge.Table:
     return table
 
 
+def _can_unpivot(op: ops.PivotLonger) -> bool:
+    # UNPIVOT produces exactly one name column, its aliases must be all string
+    # or all INT64 literals, and its output columns can't reuse the name of an
+    # unpivoted column.
+    if len(op.names_to) != 1:
+        return False
+    if {*op.names_to, op.values_to} & set(op.pivot_columns):
+        return False
+    names = [name for (name,) in op.names.values()]
+    if not all(isinstance(name, ops.Literal) for name in names):
+        return False
+    return all(name.dtype.is_string() for name in names) or all(
+        name.dtype.is_integer() for name in names
+    )
+
+
 @replace(p.PivotLonger)
 def pivot_longer_to_unpivot(_, **kwargs):
-    """Use BigQuery's native `UNPIVOT` when there's a single `names_to` column.
-
-    Both forms of `UNPIVOT` only ever produce one name column, so a
-    `PivotLonger` with more than one (e.g. from a multi-group
-    `names_pattern`) falls back to the generic implementation.
-    """
-    if len(_.names_to) != 1:
-        return _.to_generic().op()
-    return _
+    """Use BigQuery's native `UNPIVOT` when it can express the pivot."""
+    if _can_unpivot(_):
+        return _
+    return _.to_generic().op()
 
 
 class BigQueryCompiler(SQLGlotCompiler):

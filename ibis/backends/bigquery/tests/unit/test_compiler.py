@@ -762,3 +762,38 @@ def test_pivot_longer_casts_mismatched_types(snapshot):
     assert result.count("CAST(") == 2
     assert "AS FLOAT64" in result
     snapshot.assert_match(result, "out.sql")
+
+
+@pytest.mark.parametrize(
+    ("columns", "kwargs"),
+    [
+        param(
+            ["wk1", "wk2"],
+            dict(names_pattern=r"wk(\d)", names_transform=float),
+            id="float_names",
+        ),
+        param(
+            ["wk1", "wk2"],
+            dict(names_transform=lambda s: datetime.date(2020, 1, int(s[-1]))),
+            id="date_names",
+        ),
+        param(["wk1", "wk2"], dict(names_transform={"wk1": 1}.get), id="null_name"),
+        param(
+            ["wk1", "wk2"],
+            dict(
+                names_pattern=r"wk(\d)",
+                names_transform=lambda s: ibis.literal(s).cast("int32"),
+            ),
+            id="expr_names",
+        ),
+        param(
+            ["wk1", "wk2"], dict(names_transform=lambda s: s == "wk1"), id="bool_names"
+        ),
+        param(["value", "wk2"], {}, id="values_to_collides"),
+        param(["wk1", "name"], {}, id="names_to_collides"),
+    ],
+)
+def test_pivot_longer_falls_back(columns, kwargs):
+    t = ibis.table(dict(k="string", **dict.fromkeys(columns, "int64")), name="t")
+    result = to_sql(t.pivot_longer(columns, **kwargs))
+    assert "UNPIVOT" not in result
