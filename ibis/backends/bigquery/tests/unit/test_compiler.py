@@ -759,7 +759,7 @@ def test_pivot_longer_casts_mismatched_types(snapshot):
     t = ibis.table(dict(artist="string", wk1="int64", wk2="float64"), name="t")
     expr = t.pivot_longer(["wk1", "wk2"], names_to="week", values_to="rank")
     result = to_sql(expr)
-    assert result.count("CAST(") == 2
+    assert result.count("CAST(") == 1
     assert "AS FLOAT64" in result
     snapshot.assert_match(result, "out.sql")
 

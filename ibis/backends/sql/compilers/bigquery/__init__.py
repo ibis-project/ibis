@@ -1125,10 +1125,14 @@ class BigQueryCompiler(SQLGlotCompiler):
         star = sge.Column(this=sge.Star(**{EXCEPT_ARG: excludes}), table=table)
 
         # UNPIVOT's IN-list requires every column to share the exact same
-        # type, so cast each pivoted column to the value column's type first
-        value_type = self.type_mapper.from_ibis(op.schema[values_to])
+        # type, so cast pivoted columns whose type differs from the value column
+        value_dtype = op.schema[values_to]
         renamed = [
-            sge.Cast(this=pivot_values[c], to=value_type).as_(c, quoted=quoted)
+            (
+                pivot_values[c]
+                if op.pivot_values[c].dtype == value_dtype
+                else self.cast(pivot_values[c], value_dtype)
+            ).as_(c, quoted=quoted)
             for c in pivot_columns
         ]
         inner = sg.select(star, *renamed).from_(parent).subquery()
