@@ -2,20 +2,22 @@ from __future__ import annotations
 
 import datetime
 
+import pandas.api.types as pdt
+
 from ibis.formats.pandas import PandasData
 
 
 class ExasolPandasData(PandasData):
     @classmethod
     def convert_String(cls, s, dtype, pandas_type):
-        if s.dtype != "object":
+        if not pdt.is_string_dtype(s.dtype):
             return s.map(str)
         else:
             return s
 
     @classmethod
     def convert_Int64(cls, s, dtype, pandas_dtype):
-        if s.dtype == "object":
+        if pdt.is_string_dtype(s.dtype):
             # exasol returns BIGINT types as strings (or None for NULL).
             # s.astype("int64") will fail in this case, using `Series.map`
             # is the best we can do.
