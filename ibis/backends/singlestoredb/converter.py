@@ -4,6 +4,8 @@ import datetime
 import json
 from functools import partial
 
+import pandas.api.types as pdt
+
 from ibis.formats.pandas import PandasData
 
 
@@ -96,7 +98,7 @@ class SingleStoreDBPandasData(PandasData):
 
             return value
 
-        if s.dtype == "object":
+        if pdt.is_string_dtype(s.dtype):
             # Handle SingleStoreDB zero timestamps and bytes
             s = s.map(convert_timestamp, na_action="ignore")
 
@@ -134,7 +136,9 @@ class SingleStoreDBPandasData(PandasData):
 
             return value
 
-        if s.dtype == "object":
+        if pdt.is_string_dtype(s.dtype):
+            # a NULL in a column of strings is NaN on pandas >= 3; make it None
+            s = s.astype(object).where(s.notna(), None)
             # Handle SingleStoreDB zero dates and bytes
             s = s.map(convert_date, na_action="ignore")
             return s
@@ -193,7 +197,9 @@ class SingleStoreDBPandasData(PandasData):
     def convert_Decimal(cls, s, dtype, pandas_type):
         """Convert SingleStoreDB DECIMAL/NUMERIC values with proper NULL handling."""
         # Handle SingleStoreDB NULL decimals
-        if s.dtype == "object":
+        if pdt.is_string_dtype(s.dtype):
+            # a NULL in a column of strings is NaN on pandas >= 3; make it None
+            s = s.astype(object).where(s.notna(), None)
             s = s.replace("", None)  # Empty strings as NULL
         return super().convert_Decimal(s, dtype, pandas_type)
 
@@ -222,6 +228,8 @@ class SingleStoreDBPandasData(PandasData):
 
             return value
 
+        # a NULL in a column of strings is NaN on pandas >= 3; make it None
+        s = s.astype(object).where(s.notna(), None)
         return s.map(convert_set, na_action="ignore")
 
     def handle_null_value(self, value, dtype):

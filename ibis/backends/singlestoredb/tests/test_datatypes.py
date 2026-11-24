@@ -423,8 +423,8 @@ class TestSingleStoreDBConverter:
         result = SingleStoreDBPandasData.convert_Date(series, dt.date, None)
 
         assert not pd.isna(result.iloc[0])
-        assert pd.isna(result.iloc[1])  # Zero date should become None
-        assert pd.isna(result.iloc[2])
+        assert result.iloc[1] is None  # Zero date should become None
+        assert result.iloc[2] is None
 
     def test_convert_json_values(self):
         """Test JSON value conversion."""
@@ -463,15 +463,16 @@ class TestSingleStoreDBConverter:
         """Test DECIMAL conversion handles NULL values."""
         import pandas as pd
 
-        series = pd.Series(["123.45", "", "67.89", None], dtype=object)
+        # a column of strings and NULLs, with the dtype that pandas infers for it
+        series = pd.Series(["123.45", "", "67.89", None])
 
         result = SingleStoreDBPandasData.convert_Decimal(series, dt.decimal, None)
 
         # Empty string should be converted to None for nullable decimals
         assert not pd.isna(result.iloc[0])
-        assert pd.isna(result.iloc[1])  # Empty string as NULL
+        assert result.iloc[1] is None  # Empty string as NULL
         assert not pd.isna(result.iloc[2])
-        assert pd.isna(result.iloc[3])
+        assert result.iloc[3] is None
 
     def test_handle_null_value_method(self):
         """Test the general null value handler."""
