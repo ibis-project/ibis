@@ -124,7 +124,6 @@ class SQLBackend(BaseBackend):
             sql = query.sql(
                 dialect=self.dialect,
                 pretty=pretty,
-                copy=False,
                 unsupported_level=sg.ErrorLevel.RAISE,
             )
         except sg.UnsupportedError as e:
