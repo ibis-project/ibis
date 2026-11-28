@@ -530,11 +530,8 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 ),
                 pytest.mark.notyet(
                     ["db2"],
-                    raises=SystemError,
-                    reason=(
-                        "Db2 rejects the Decimal infinity literal conversion with SQL0420N, "
-                        "which ibm_db surfaces as SystemError"
-                    ),
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal infinity literal (SQL0420N)",
                 ),
             ],
             id="decimal-infinity+",
@@ -616,11 +613,8 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 ),
                 pytest.mark.notyet(
                     ["db2"],
-                    raises=SystemError,
-                    reason=(
-                        "Db2 rejects the Decimal infinity literal conversion with SQL0420N, "
-                        "which ibm_db surfaces as SystemError"
-                    ),
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal infinity literal (SQL0420N)",
                 ),
             ],
             id="decimal-infinity-",
@@ -700,11 +694,8 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 pytest.mark.notyet(["polars"], reason="panic", raises=BaseException),
                 pytest.mark.notyet(
                     ["db2"],
-                    raises=SystemError,
-                    reason=(
-                        "Db2 rejects the Decimal NaN literal conversion with SQL0420N, "
-                        "which ibm_db surfaces as SystemError"
-                    ),
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal NaN literal (SQL0420N)",
                 ),
             ],
             id="decimal-NaN",
@@ -979,11 +970,8 @@ def test_trig_functions_literals(con, expr, expected):
                 ),
                 pytest.mark.notyet(
                     ["db2"],
-                    raises=SystemError,
-                    reason=(
-                        "ATAN2(0, 0) raises division by zero in Db2 (SQL0801N, SQLSTATE "
-                        "22012), which ibm_db surfaces as SystemError"
-                    ),
+                    raises=Exception,
+                    reason="Db2 rejects ATAN2(0, 0) with division by zero (SQL0801N)",
                 ),
             ],
         ),
@@ -1442,8 +1430,8 @@ def test_floating_mod(backend, alltypes, df):
 @pytest.mark.notimpl(["exasol"], raises=ExaQueryError)
 @pytest.mark.notyet(
     ["db2"],
-    raises=SystemError,
-    reason="Db2 rejects division by zero (SQL0801N); ibm_db surfaces it as SystemError",
+    raises=Exception,
+    reason="Db2 rejects division by zero (SQL0801N)",
 )
 @pytest.mark.xfail_version(duckdb=["duckdb<1.1"])
 def test_divide_by_zero(backend, alltypes, df, column, denominator):

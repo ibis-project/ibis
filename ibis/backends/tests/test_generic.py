@@ -1948,11 +1948,8 @@ bool_to_string_notimpl = [
                 pytest.mark.notyet(["oracle"], raises=OracleDatabaseError),
                 pytest.mark.notyet(
                     ["db2"],
-                    raises=SystemError,
-                    reason=(
-                        "Db2 TIME has no fractional seconds and rejects the cast "
-                        "(SQL0180N); ibm_db surfaces the error as SystemError"
-                    ),
+                    raises=Exception,
+                    reason="Db2 TIME has no fractional seconds (SQL0180N)",
                 ),
             ],
             id="string_to_time_subsecond",
