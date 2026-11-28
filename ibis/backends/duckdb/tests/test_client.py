@@ -343,7 +343,7 @@ def test_table_with_fully_qualified_name(con):
     created = con.create_table(gen_name("my-table"), obj=t, temp=True)
     result = con.table(created.get_name())
     assert result.schema() == t.schema()
-    assert result.execute().equals(t.execute())
+    assert result.execute().equals(con.execute(t))
 
 
 def test_table_with_fully_qualified_name_and_database_kwarg(con):
@@ -362,7 +362,7 @@ def test_table_with_dotted_name(con):
     created = con.create_table("a.b", obj=t, temp=True)
     result = con.table("a.b")
     assert result.schema() == t.schema()
-    assert result.execute().equals(t.execute())
+    assert result.execute().equals(con.execute(t))
     # note: `get_name()` of a dotted table is a four-part name, which is
     # ambiguous as a qualified path, so it does not round-trip through
     # `table()`; the literal name itself is what resolves
