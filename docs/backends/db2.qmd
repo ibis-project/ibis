@@ -130,9 +130,6 @@ runs with autocommit enabled.
   `Backend.from_connection` uses the connection as it is. If autocommit is off,
   Ibis warns "autocommit is off; reads may hold locks and changes stay
   uncommitted until you call con.commit()".
-- **Db2 11.5**: CI tests against Db2 12.1.5. On 11.5.9 the test suite passes
-  except tests that use `ibis.uuid()`, which fail with `SQL0440N` because the
-  `GENERATE_UUID` function does not exist before Db2 12.1.
 - **Unsupported types and operations**: Array, map, struct, JSON and unsigned
   integer types raise `UnsupportedBackendType`. Operations with no Db2
   equivalent (for example `ArgMin`, `ArgMax`, `Mode`, `First`, `Last`,
