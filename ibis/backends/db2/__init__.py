@@ -108,10 +108,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             string includes ``SECURITY=SSL``.
         ssl_server_certificate : str or Path, optional
             Path to the server's SSL certificate (PEM or ARM format). Passed
-            as ``SSLServerCertificate=<path>`` in the connection string. If
-            ``ssl`` is ``True`` but this is ``None``, server certificate
-            validation is skipped (useful for self-signed certificates in dev
-            environments).
+            as ``SSLServerCertificate=<path>`` in the connection string.
         **kwargs
             Additional IBM Db2 connection string key=value parameters.
 
