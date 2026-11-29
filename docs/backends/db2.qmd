@@ -162,7 +162,6 @@ runs with autocommit enabled.
 - **`greatest` and `least`**: Db2's `GREATEST` and `LEAST` return NULL if any
   argument is NULL; Ibis's docstring says NULL arguments are ignored. Convert
   NULLs first if you need that behaviour.
-- **Emoji**: `ibm_db` can segfault when fetching emoji, so avoid querying them.
 - **Timestamps**: Db2 timestamps have no time zone, so a literal with a
   non-zero UTC offset raises `UnsupportedOperationError`; convert it to UTC
   first. The driver returns microseconds, so the schema reports at most
@@ -186,12 +185,10 @@ runs with autocommit enabled.
   `schema`, then run `con.raw_sql('SET SCHEMA "MixedCase"')`.
 - **`DECFLOAT`**: `DECFLOAT` columns are read as `float64`, which holds about
   15 to 17 significant decimal digits. Longer values lose digits: a stored
-  `9007199254740993` is read as `9007199254740992.0`. The driver may also fail
-  with `SystemError` when it fetches a `DECFLOAT` value with 17 or more digits.
-- **`LONG VARCHAR FOR BIT DATA` and NUL bytes**: `ibm_db` 3.2.9 truncates
-  `LONG VARCHAR FOR BIT DATA` values at the first NUL byte (`\x00`). Values
-  stored without NUL bytes round-trip correctly. Use `VARCHAR(N) FOR BIT DATA`
-  or `VARBINARY(N)` when the data may contain NUL bytes.
+  `9007199254740993` is read as `9007199254740992.0`. Values whose text form is
+  37 or more characters (for example long negative values or ones with an
+  exponent) can't be converted by `ibm_db`: version 3.3.0 silently leaves those
+  rows out of the result, and earlier versions raise an error.
 - **Duplicate result labels**: `con.sql()` raises `IntegrityError` when a query
   returns the same column label twice, for example `SELECT a.id, b.id` or
   `SELECT *` over a join with a shared column. Give each column an alias with

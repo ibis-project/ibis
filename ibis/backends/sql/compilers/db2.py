@@ -165,9 +165,9 @@ class Db2Compiler(SQLGlotCompiler):
             order_by=order_by,
         )
         if isinstance(op.func, (ops.CumeDist, ops.PercentRank)):
-            # ibm_db 3.2.9 can fail fetching Db2 DECFLOAT(34) results (CLI0111E).
-            # Cast to DOUBLE to avoid this driver limitation; see
-            # https://github.com/ibmdb/python-ibmdb/issues/1075.
+            # ibm_db can't fetch DECFLOAT values whose text form is 37 or more
+            # characters (CLI0111E); 3.3.0 drops those rows silently. Cast to
+            # DOUBLE. See https://github.com/ibmdb/python-ibmdb/issues/1075.
             return self.cast(window, dt.float64)
         return window
 
