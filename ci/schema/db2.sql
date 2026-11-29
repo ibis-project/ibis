@@ -1,7 +1,3 @@
--- IBM Db2 schema for ibis test suite
--- Executed statement-by-statement by conftest._load_data()
--- All table and column names are double-quoted to preserve exact case.
-
 DROP TABLE IF EXISTS "diamonds";
 
 CREATE TABLE "diamonds" (
