@@ -88,6 +88,8 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     ) -> None:
         """Connect to a Db2 database.
 
+        Autocommit is turned on for the connection.
+
         Parameters
         ----------
         database : str
@@ -102,7 +104,9 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             Password for authentication. Db2 does not support ``;`` in a
             password, so a value that contains it raises ``ValueError``.
         schema : str, optional
-            Default schema
+            Default schema, set as ``CURRENTSCHEMA`` for the connection. A
+            mixed-case schema can't be selected this way; connect without
+            ``schema``, then run ``con.raw_sql('SET SCHEMA "MixedCase"')``.
         ssl : bool, default False
             Enable SSL/TLS encrypted connection. When ``True``, the connection
             string includes ``SECURITY=SSL``.
