@@ -1059,6 +1059,23 @@ def test_timestamp_comparison_filter_numpy(backend, con, alltypes, df, func_name
     backend.assert_frame_equal(result, expected)
 
 
+@pytest.mark.parametrize("func_name", ["gt", "ge", "lt", "le", "eq", "ne"])
+def test_timestamp_comparison_filter_memtable(con, func_name):
+    values = [
+        datetime.datetime(2024, 1, 1, 9),
+        datetime.datetime(2024, 1, 1, 10),
+        datetime.datetime(2024, 1, 1, 11),
+    ]
+    ts = datetime.datetime(2024, 1, 1, 10)
+
+    comparison_fn = getattr(operator, func_name)
+    t = ibis.memtable({"ts": values})
+    expr = t.filter(comparison_fn(t.ts, ts)).count()
+
+    expected = sum(comparison_fn(value, ts) for value in values)
+    assert con.execute(expr) == expected
+
+
 @pytest.mark.never(
     ["materialize"],
     raises=AssertionError,
