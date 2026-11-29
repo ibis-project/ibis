@@ -301,6 +301,13 @@ def test_divide_integers_after_filter(con):
     assert con.execute(expr)["r"].tolist() == pytest.approx([2 / 9, 3 / 9, 4 / 9])
 
 
+def test_integer_power_with_negative_exponent_is_floating_point(con):
+    t = ibis.memtable({"x": [1, 2, 4]})
+    expr = t.mutate(r=t.x**-1).order_by("x")
+    assert expr.r.type().is_float64()
+    assert con.execute(expr)["r"].tolist() == pytest.approx([1.0, 0.5, 0.25])
+
+
 def test_divide_decimal_and_float_are_unchanged(con):
     t = ibis.memtable(
         {"f": [1.0, 3.0], "d": [decimal.Decimal("1.50"), decimal.Decimal("3.50")]},

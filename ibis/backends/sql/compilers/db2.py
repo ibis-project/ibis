@@ -183,6 +183,12 @@ class Db2Compiler(SQLGlotCompiler):
             left = self.cast(left, dt.float64)
         return self.binop(sge.Div, left, right)
 
+    def visit_Power(self, op, *, left, right):
+        # Db2 computes POWER on two integers as an integer.
+        if all(arg.dtype.is_integer() for arg in op.args):
+            left = self.cast(left, dt.float64)
+        return self.binop(sge.Pow, left, right)
+
     def visit_Cast(self, op, *, arg, to, **kwargs):
         from_ = op.arg.dtype
         if to.is_interval():
