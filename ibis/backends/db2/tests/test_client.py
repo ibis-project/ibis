@@ -919,3 +919,23 @@ def test_create_table_overwrite_view_leaves_no_staging_table(
         con.drop_view(temp_table, force=True)
         con.drop_table(staging, force=True)
         con.drop_table(base, force=True)
+
+
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        pytest.param(
+            ibis.percent_rank, lambda k, n: (k - 1) / (n - 1), id="percent_rank"
+        ),
+        pytest.param(ibis.cume_dist, lambda k, n: k / n, id="cume_dist"),
+    ],
+)
+def test_ratio_window_functions_return_every_row(con, func, expected):
+    # Long DECFLOAT values (e.g. 1/999) can't be fetched by ibm_db; see the DOUBLE cast.
+    n = 999
+    t = ibis.memtable({"x": list(range(1, n + 1))})
+    result = con.execute(t.mutate(r=func().over(order_by=t.x)).order_by("x"))
+    assert len(result) == n
+    assert result["r"].tolist() == pytest.approx(
+        [expected(k, n) for k in range(1, n + 1)]
+    )
