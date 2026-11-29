@@ -93,9 +93,16 @@ con = ibis.connect(
 
 ## Temporary tables require a USER TEMPORARY tablespace
 
-`CREATE GLOBAL TEMPORARY TABLE` fails with `SQL0286N` unless the database has a
-USER TEMPORARY tablespace whose page size is large enough for the table's rows.
-A 32K page size is sufficient for the Ibis test suite. For example:
+Ibis keeps in-memory data in Db2 temporary tables. This covers memtables, so
+`insert` and `create_table` from a pandas or PyArrow DataFrame, as well as
+`create_table(temp=True)`. Db2 needs a USER TEMPORARY tablespace for them, and a
+new database doesn't have one, so a database administrator has to create it once.
+Without it, `CREATE GLOBAL TEMPORARY TABLE` fails with `SQL0286N`.
+
+Ibis creates string and binary columns without a length as `VARCHAR(32672)` and
+`VARBINARY(32672)`. A table with such a column needs a tablespace with a 32K page
+size and a matching 32K bufferpool. A table with only smaller columns also fits a
+smaller page, as long as its rows fit. For example:
 
 ```sql
 CREATE BUFFERPOOL IBIS_BP32K SIZE 250 PAGESIZE 32K;
