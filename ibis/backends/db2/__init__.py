@@ -81,25 +81,25 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
 
         Parameters
         ----------
-        database : str
+        database
             Database name
-        host : str, default "localhost"
+        host
             Hostname of Db2 server
-        port : int, default 50000
+        port
             Port number
-        user : str, optional
+        user
             Username for authentication
-        password : str, optional
+        password
             Password for authentication. Db2 does not support ``;`` in a
             password, so a value that contains it raises ``ValueError``.
-        schema : str, optional
+        schema
             Default schema, set as ``CURRENTSCHEMA`` for the connection. A
             mixed-case schema can't be selected this way; connect without
             ``schema``, then run ``con.raw_sql('SET SCHEMA "MixedCase"')``.
-        ssl : bool, default False
+        ssl
             Enable SSL/TLS encrypted connection. When ``True``, the connection
             string includes ``SECURITY=SSL``.
-        ssl_server_certificate : str or Path, optional
+        ssl_server_certificate
             Path to the server's SSL certificate (PEM or ARM format). Passed
             as ``SSLServerCertificate=<path>`` in the connection string.
         **kwargs
@@ -198,6 +198,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             conn_options={ibm_db_dbi.SQL_ATTR_AUTOCOMMIT: ibm_db_dbi.SQL_AUTOCOMMIT_ON},
         )
 
+    @util.experimental
     @classmethod
     def from_connection(cls, con: ibm_db_dbi.Connection, /) -> Backend:
         """Create an Ibis client from an existing connection to a Db2 database.
@@ -267,7 +268,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
 
         Parameters
         ----------
-        query : str | sg.Expression
+        query
             SQL query to execute
         **kwargs
             Additional parameters
@@ -319,20 +320,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     def list_tables(
         self, like: str | None = None, database: str | None = None
     ) -> list[str]:
-        """List tables in the database.
-
-        Parameters
-        ----------
-        like : str, optional
-            Pattern to filter table names
-        database : str, optional
-            Database/schema name
-
-        Returns
-        -------
-        list[str]
-            List of table names
-        """
         query = """
             SELECT TABNAME
             FROM SYSCAT.TABLES
@@ -352,20 +339,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     def list_databases(
         self, *, like: str | None = None, catalog: str | None = None
     ) -> list[str]:
-        """List schemas in the database.
-
-        Parameters
-        ----------
-        like : str, optional
-            Pattern to filter schema names
-        catalog : str, optional
-            Not supported: Db2 has no cross-catalog schema access.
-
-        Returns
-        -------
-        list[str]
-            List of schema names
-        """
         if catalog is not None:
             raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
 
@@ -391,11 +364,11 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
 
         Parameters
         ----------
-        table_name : str
+        table_name
             Name of the table
-        catalog : str, optional
+        catalog
             Catalog name (unused in Db2)
-        database : str, optional
+        database
             Schema name
 
         Returns
@@ -606,11 +579,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         database: str | None = None,
         force: bool = False,
     ) -> None:
-        """Drop a view.
-
-        DB2 does not support ``DROP VIEW IF EXISTS``, so when *force* is True
-        we check SYSCAT.VIEWS first and skip the DROP if the view is absent.
-        """
         full_name = sg.table(name, db=database, quoted=self.compiler.quoted).sql(
             self.dialect
         )
@@ -641,15 +609,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     def truncate_table(
         self, name: str, /, *, database: str | tuple[str, str] | None = None
     ) -> None:
-        """Delete all rows from a table.
-
-        Parameters
-        ----------
-        name
-            Table name
-        database
-            Schema name, or a `(catalog, schema)` tuple
-        """
         table_loc = self._to_sqlglot_table(database)
         catalog, db = self._to_catalog_db_tuple(table_loc)
         full_name = sg.table(
