@@ -318,7 +318,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         query = """
             SELECT RTRIM(SCHEMANAME)
             FROM SYSCAT.SCHEMATA
-            WHERE SCHEMANAME NOT LIKE 'SYS%'
         """
 
         with self._safe_raw_sql(query) as cursor:
