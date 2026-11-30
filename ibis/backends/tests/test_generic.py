@@ -790,6 +790,10 @@ def test_table_info(alltypes):
     ["flink"], reason="IOException - Insufficient number of network buffers"
 )
 def test_table_info_large(con):
+    if con.name == "db2":
+        pytest.skip(
+            "Db2 doesn't finish the 129-column UNION ALL that info() builds in 15 minutes"
+        )
     num_cols = 129
     col_names = [f"col_{i}" for i in range(num_cols)]
     t = ibis.memtable({col: [0, 1] for col in col_names})

@@ -1226,7 +1226,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1243,7 +1243,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1260,7 +1260,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1277,7 +1277,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),

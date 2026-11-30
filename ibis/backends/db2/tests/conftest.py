@@ -19,40 +19,6 @@ DB2_PORT = int(os.environ.get("IBIS_TEST_DB2_PORT", "50000"))
 DB2_DATABASE = os.environ.get("IBIS_TEST_DB2_DATABASE", "ibistest")
 
 
-def pytest_collection_modifyitems(items, config):  # noqa: ARG001
-    # `notyet` becomes `xfail` in `pytest_runtest_call`, too late to prevent
-    # execution. These tests need collection-time `xfail(run=False)`:
-    # emoji fetching can segfault ibm_db, and test_table_info_large can hang.
-    # This hook applies only when the Db2 test directory is collected.
-    # ibm_db 3.2.9 corrupts non-BMP characters during parameter binding,
-    # which can cause a segmentation fault when fetching the affected row.
-    # Fixed upstream in #1065, but not available in our pinned version.
-    # See https://github.com/ibmdb/python-ibmdb/issues/1064.
-    for item in items:
-        if (
-            item.originalname == "test_string_methods_accents_and_emoji"
-            and "[db2-" in item.name
-        ):
-            item.add_marker(
-                pytest.mark.xfail(
-                    run=False,
-                    reason="ibm_db segfaults when fetching emoji",
-                )
-            )
-        if item.originalname == "test_table_info_large" and "[db2]" in item.name:
-            item.add_marker(
-                pytest.mark.xfail(
-                    run=False,
-                    reason=(
-                        "Db2 optimizer time grows roughly cubically with the "
-                        "width of the UNION ALL that `info()` builds; 129 "
-                        "columns does not plan within 15 minutes "
-                        "(64 columns already takes ~100s)"
-                    ),
-                )
-            )
-
-
 class TestConf(ServiceBackendTest):
     check_dtype = False
     force_sort = True
