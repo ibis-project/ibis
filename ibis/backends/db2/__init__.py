@@ -12,6 +12,7 @@ import sqlglot as sg
 import sqlglot.expressions as sge
 
 import ibis
+import ibis.backends.sql.compilers as sc
 import ibis.common.exceptions as exc
 import ibis.expr.datatypes as dt
 import ibis.expr.operations as ops
@@ -21,7 +22,6 @@ from ibis import util
 from ibis.backends import CanListDatabase, HasCurrentDatabase, PyArrowExampleLoader
 from ibis.backends.db2.converter import Db2PandasData
 from ibis.backends.sql import SQLBackend
-from ibis.backends.sql.compilers.db2 import Db2Compiler
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -50,7 +50,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     """IBM Db2 backend for Ibis."""
 
     name = "db2"
-    compiler = Db2Compiler()
+    compiler = sc.db2.compiler
     supports_temporary_tables = True
     supports_python_udfs = False
 
@@ -59,8 +59,8 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         with self._safe_raw_sql(
             "SELECT SERVICE_LEVEL FROM SYSIBMADM.ENV_INST_INFO"
         ) as cur:
-            result = cur.fetchone()
-            return result[0] if result else "unknown"
+            [(version,)] = cur.fetchall()
+        return version
 
     def do_connect(
         self,
@@ -252,16 +252,9 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         return self.connect(**kwargs)
 
     @contextlib.contextmanager
-    def _safe_raw_sql(self, query: str | sg.Expression, **kwargs: Any):
-        if isinstance(query, sg.exp.Expression):
-            query = query.sql(dialect=self.compiler.dialect)
-
-        cursor = self.con.cursor()
-        try:
-            cursor.execute(query, **kwargs)
+    def _safe_raw_sql(self, *args, **kwargs):
+        with contextlib.closing(self.raw_sql(*args, **kwargs)) as cursor:
             yield cursor
-        finally:
-            cursor.close()
 
     def raw_sql(self, query: str | sg.Expression, **kwargs: Any) -> Any:
         """Execute a raw SQL query.
@@ -384,14 +377,8 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             ORDER BY COLNO
         """
 
-        schema_name = database or self.current_database
-
-        cursor = self.con.cursor()
-        try:
-            cursor.execute(query, (table_name, schema_name))
+        with self._safe_raw_sql(query, parameters=(table_name, database)) as cursor:
             rows = cursor.fetchall()
-        finally:
-            cursor.close()
 
         if not rows:
             raise exc.TableNotFound(table_name)
@@ -399,7 +386,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         type_mapper = self.compiler.type_mapper
         fields = {}
         for col_name, type_name, length, scale, nulls, codepage in rows:
-            # Parse through the shared type mapper instead of mapping by hand.
             if type_name in ("DECIMAL", "NUMERIC"):
                 type_str = f"{type_name}({length},{scale})"
             elif type_name == "TIMESTAMP":
@@ -421,8 +407,8 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
     @property
     def current_database(self) -> str:
         with self._safe_raw_sql("VALUES RTRIM(CURRENT SCHEMA)") as cursor:
-            result = cursor.fetchone()
-            return result[0] if result else None
+            [(database,)] = cursor.fetchall()
+        return database
 
     def create_table(
         self,
@@ -579,30 +565,21 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         database: str | None = None,
         force: bool = False,
     ) -> None:
-        full_name = sg.table(name, db=database, quoted=self.compiler.quoted).sql(
-            self.dialect
-        )
+        table_loc = self._to_sqlglot_table(database)
+        catalog, db = self._to_catalog_db_tuple(table_loc)
+        if catalog is not None:
+            raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
 
         if force:
-            cursor = self.con.cursor()
-            try:
-                if database:
-                    cursor.execute(
-                        "SELECT COUNT(*) FROM SYSCAT.VIEWS WHERE VIEWNAME = ? AND VIEWSCHEMA = ?",
-                        (name, database),
-                    )
-                else:
-                    cursor.execute(
-                        "SELECT COUNT(*) FROM SYSCAT.VIEWS WHERE VIEWNAME = ? AND VIEWSCHEMA = CURRENT SCHEMA",
-                        (name,),
-                    )
-                exists = cursor.fetchone()[0] > 0
-            finally:
-                cursor.close()
+            with self._safe_raw_sql(
+                "SELECT 1 FROM SYSCAT.VIEWS WHERE VIEWNAME = ?"
+                " AND VIEWSCHEMA = COALESCE(?, CURRENT SCHEMA)",
+                parameters=(name, db),
+            ) as cursor:
+                if cursor.fetchone() is None:
+                    return
 
-            if not exists:
-                return
-
+        full_name = sg.table(name, db=db, quoted=self.compiler.quoted).sql(self.dialect)
         with self._safe_raw_sql(f"DROP VIEW {full_name}"):
             pass
 
