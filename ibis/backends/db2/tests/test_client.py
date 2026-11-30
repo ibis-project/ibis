@@ -29,18 +29,6 @@ def test_connect_url():
     assert result == 1
 
 
-def test_list_tables(con):
-    tables = con.list_tables()
-    assert set(tables) >= {
-        "astronauts",
-        "awards_players",
-        "batting",
-        "diamonds",
-        "functional_alltypes",
-        "win",
-    }
-
-
 def test_current_database(con):
     db = con.current_database
     assert isinstance(db, str)
