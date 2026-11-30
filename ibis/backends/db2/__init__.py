@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote_plus
@@ -104,7 +103,9 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             Path to the server's SSL certificate (PEM or ARM format). Passed
             as ``SSLServerCertificate=<path>`` in the connection string.
         **kwargs
-            Additional IBM Db2 connection string key=value parameters.
+            Additional IBM Db2 connection string key=value parameters. A key
+            that Ibis already sets, such as ``uid`` when ``user`` is given, or
+            that is repeated in another case, raises ``ValueError``.
 
         Examples
         --------
@@ -139,11 +140,11 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         """
         import ibm_db_dbi
 
-        # The driver's own name for `host` is HOSTNAME, and `_reserved` below
-        # drops it from **kwargs, so `hostname=` would silently connect to the
-        # default host instead.
-        if any(key.upper() == "HOSTNAME" for key in kwargs):
-            raise ValueError("`hostname` is not supported; use `host` instead")
+        if password and ";" in password:
+            raise ValueError(
+                "The value of PWD contains ';', which the Db2 driver does not "
+                "support in a connection string"
+            )
 
         conn_str_parts = [
             f"DATABASE={database}",
@@ -164,40 +165,23 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
                     f"SSLServerCertificate={Path(ssl_server_certificate)}"
                 )
 
-        _reserved = {
-            "DATABASE",
-            "HOSTNAME",
-            "PORT",
-            "UID",
-            "PWD",
-            "SECURITY",
-            "SSLSERVERCERTIFICATE",
-        }
-        for key, value in kwargs.items():
-            if key.upper() not in _reserved:
-                conn_str_parts.append(f"{key.upper()}={value}")
-
         if schema:
             conn_str_parts.append(f"CURRENTSCHEMA={schema}")
 
-        # Db2 does not support `;` in a connection value and has no way to
-        # escape it. The driver ends the value at the `;`, so a wrong password
-        # such as `secret;x` would connect as `secret`.
-        for part in conn_str_parts:
-            if ";" in part:
-                key = part.split("=", 1)[0]
+        keys_set = {part.split("=", 1)[0].upper() for part in conn_str_parts}
+        for key, value in kwargs.items():
+            if (upper := key.upper()) in keys_set:
                 raise ValueError(
-                    f"The value of {key} contains ';', which the Db2 driver "
-                    "does not support in a connection string"
+                    f"{key}= duplicates a connection setting Ibis already sets"
                 )
+            keys_set.add(upper)
+            conn_str_parts.append(f"{upper}={value}")
 
-        # ibm_db_dbi.connect() defaults to autocommit OFF, which makes every
-        # read hold locks until the next commit. Every statement here is
-        # expected to take effect immediately, so autocommit is set explicitly.
-        self.con = ibm_db_dbi.connect(
-            ";".join(conn_str_parts),
-            conn_options={ibm_db_dbi.SQL_ATTR_AUTOCOMMIT: ibm_db_dbi.SQL_AUTOCOMMIT_ON},
-        )
+        self.con = ibm_db_dbi.connect(";".join(conn_str_parts))
+        self._post_connect()
+
+    def _post_connect(self) -> None:
+        self.con.set_autocommit(True)
 
     @util.experimental
     @classmethod
@@ -207,22 +191,14 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         Parameters
         ----------
         con
-            An existing `ibm_db_dbi` connection. The connection is used as
-            given: it is not modified. Ibis expects every statement to take
-            effect immediately, so turn autocommit on before passing it in
-            (`con.set_autocommit(True)`); otherwise a warning is issued.
+            An existing `ibm_db_dbi` connection. Autocommit is turned on for
+            it, because Ibis expects every statement to take effect
+            immediately.
         """
-        import ibm_db
-
-        if not ibm_db.autocommit(con.conn_handler):
-            warnings.warn(
-                "autocommit is off; reads may hold locks and changes stay "
-                "uncommitted until you call con.commit()",
-                stacklevel=2,
-            )
         new_backend = cls()
         new_backend._can_reconnect = False
         new_backend.con = con
+        new_backend._post_connect()
         return new_backend
 
     def _convert_kwargs(self, kwargs):

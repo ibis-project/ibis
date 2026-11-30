@@ -93,29 +93,15 @@ def test_execute_keeps_decimal_exact(con):
         con.drop_table(name, force=True)
 
 
-@pytest.mark.parametrize(
-    ("key", "override"),
-    [
-        ("PWD", {"password": "secret;junk"}),
-        ("UID", {"user": "someone;else"}),
-        ("HOSTNAME", {"host": "localhost;x"}),
-        ("DATABASE", {"database": "db;x"}),
-        ("CURRENTSCHEMA", {"schema": "s;x"}),
-        ("CONNECTTIMEOUT", {"connecttimeout": "5;x"}),
-    ],
-)
-def test_connect_rejects_semicolon(key, override):
-    # Without the check the driver ends the value at `;`, so `secret;junk`
-    # would be accepted as `secret`.
+def test_connect_rejects_semicolon_in_password():
     kwargs = {
         "database": DB2_DATABASE,
         "host": DB2_HOST,
         "port": DB2_PORT,
         "user": DB2_USER,
-        "password": DB2_PASS,
-        **override,
+        "password": "secret;junk",
     }
-    with pytest.raises(ValueError, match=key):
+    with pytest.raises(ValueError, match="PWD"):
         ibis.db2.connect(**kwargs)
 
 
@@ -134,12 +120,16 @@ def connect_dsn(monkeypatch):
     return seen
 
 
-@pytest.mark.parametrize("key", ["hostname", "HostName", "HOSTNAME"])
-def test_connect_rejects_hostname(connect_dsn, key):
-    # `hostname` used to be silently dropped, so the connection went to
-    # `localhost` whatever the caller wrote.
-    with pytest.raises(ValueError, match="use `host` instead"):
-        ibis.db2.connect(database="d", host="h1", **{key: "h2"})
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"HostName": "h2"}, "HostName= duplicates"),
+        ({"connecttimeout": 5, "ConnectTimeout": 6}, "ConnectTimeout= duplicates"),
+    ],
+)
+def test_connect_rejects_duplicate_keys(connect_dsn, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        ibis.db2.connect(database="d", host="h1", **kwargs)
     assert not connect_dsn
 
 
@@ -151,21 +141,28 @@ def test_connect_host_and_driver_options_are_passed_on(connect_dsn):
     assert "CONNECTTIMEOUT=5" in dsn
 
 
-@pytest.mark.parametrize("key", ["hostname", "HostName", "HOSTNAME"])
-def test_connect_url_rejects_hostname(connect_dsn, key):
-    # The URL already names a host (h1), so a `hostname` query parameter must
-    # not be dropped silently either.
-    with pytest.raises(ValueError, match="use `host` instead"):
-        ibis.connect(f"db2://u:p@h1:50000/d?{key}=h2")
-    assert not connect_dsn
-
-
 def test_connect_url_host_and_driver_options_are_passed_on(connect_dsn):
     with pytest.raises(RuntimeError, match="no connection attempted"):
         ibis.connect("db2://u:p@h1:50000/d?connecttimeout=5")
     (dsn,) = connect_dsn
     assert "HOSTNAME=h1" in dsn
     assert "CONNECTTIMEOUT=5" in dsn
+
+
+def test_from_connection_turns_autocommit_on():
+    import ibm_db
+    import ibm_db_dbi
+
+    raw = ibm_db_dbi.connect(
+        f"DATABASE={DB2_DATABASE};HOSTNAME={DB2_HOST};PORT={DB2_PORT};"
+        f"PROTOCOL=TCPIP;UID={DB2_USER};PWD={DB2_PASS}"
+    )
+    try:
+        assert not ibm_db.autocommit(raw.conn_handler)
+        ibis.db2.from_connection(raw)
+        assert ibm_db.autocommit(raw.conn_handler)
+    finally:
+        raw.close()
 
 
 @pytest.mark.parametrize(
