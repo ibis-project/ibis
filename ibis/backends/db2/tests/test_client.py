@@ -456,34 +456,6 @@ def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
         con.drop_table(temp_table, force=True)
 
 
-def test_create_table_overwrite_view_leaves_no_staging_table(
-    con, temp_table, monkeypatch
-):
-    # A fixed staging name makes a leftover table detectable.
-    staging = gen_name("ibis_db2_table")
-    monkeypatch.setattr(ibis.util, "gen_name", lambda _: staging)
-
-    base = gen_name("db2_test_base")
-    con.create_table(base, schema={"a": "int32"})
-    con.create_view(temp_table, con.table(base))
-    try:
-        with pytest.raises(com.IbisInputError, match="is a view"):
-            con.create_table(temp_table, schema={"a": "int32"}, overwrite=True)
-        with pytest.raises(com.IbisInputError, match="is a view"):
-            con.create_table(temp_table, con.table(base), overwrite=True, database=None)
-
-        assert staging not in con.list_tables()
-        # The view is still a view over the base table.
-        assert temp_table in con.list_tables()
-        assert con.table(temp_table).columns == ("a",)
-        con.drop_view(temp_table)
-        assert temp_table not in con.list_tables()
-    finally:
-        con.drop_view(temp_table, force=True)
-        con.drop_table(staging, force=True)
-        con.drop_table(base, force=True)
-
-
 @pytest.mark.parametrize(
     ("func", "expected"),
     [

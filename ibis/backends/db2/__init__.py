@@ -425,22 +425,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         overwrite
             Replace the table if it exists.
 
-        Notes
-        -----
-        With `overwrite=True` the new table is built under a temporary name
-        first, so a failing query leaves the existing table untouched. The
-        old table is then dropped and replaced. **The replacement is a new
-        table: primary keys, other constraints, indexes, triggers and
-        grants on the old table are not carried over.** Recreate them
-        after the overwrite, for example with `con.raw_sql("ALTER TABLE ... ADD
-        PRIMARY KEY ...")`. Use `con.insert(name, obj, overwrite=True)` to
-        replace the rows and keep the table definition.
-
-        Db2 cannot rename a temporary table, so a temporary table is
-        overwritten by copying the new table into a re-created one. The
-        query is still evaluated before the old table is touched, but the
-        old table is gone if that final copy fails.
-
         Returns
         -------
         Table
@@ -452,25 +436,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             schema = ibis.schema(schema)
 
         properties = _temporary_properties() if temp else []
-
-        if overwrite:
-            # Reject a view before the staging table exists: the final DROP
-            # TABLE would fail on it and leave the staging table behind.
-            cursor = self.con.cursor()
-            try:
-                cursor.execute(
-                    "SELECT 1 FROM SYSCAT.TABLES WHERE TYPE = 'V' AND TABNAME = ?"
-                    " AND TABSCHEMA = COALESCE(?, CURRENT SCHEMA)",
-                    (name, database),
-                )
-                is_view = cursor.fetchone() is not None
-            finally:
-                cursor.close()
-            if is_view:
-                raise exc.IbisInputError(
-                    f"{name!r} is a view; drop it with `drop_view` before "
-                    "creating a table with that name"
-                )
 
         if obj is not None:
             table = (
@@ -486,8 +451,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             column_defs = schema.to_sqlglot_column_defs(self.dialect)
 
         quoted = self.compiler.quoted
-        # An overwrite is built under a temporary name so that the existing
-        # table survives a failure.
         staging = util.gen_name(f"{self.name}_table") if overwrite else name
         staging_table = sg.table(staging, db=database, quoted=quoted)
 
@@ -501,17 +464,10 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             ):
                 pass
 
-        try:
-            create(staging_table)
-            if query is not None:
-                with self._safe_raw_sql(
-                    sge.Insert(this=staging_table, expression=query)
-                ):
-                    pass
-        except BaseException:
-            if overwrite:
-                self.drop_table(staging, database=database, force=True)
-            raise
+        create(staging_table)
+        if query is not None:
+            with self._safe_raw_sql(sge.Insert(this=staging_table, expression=query)):
+                pass
 
         if overwrite:
             self.drop_table(name, database=database, force=True)
