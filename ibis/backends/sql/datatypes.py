@@ -1820,6 +1820,15 @@ class Db2Type(SqlglotType):
         return dt.String(length=bound, nullable=nullable)
 
     @classmethod
+    def _from_sqlglot_TIMESTAMP(
+        cls, scale: sge.DataTypeParam | None = None, nullable: bool | None = None
+    ) -> dt.Timestamp:
+        # Db2 allows up to 12 fractional digits; Ibis stops at 9.
+        if scale is not None:
+            scale = sge.DataTypeParam(this=sge.convert(min(int(scale.this.this), 9)))
+        return super()._from_sqlglot_TIMESTAMP(scale=scale, nullable=nullable)
+
+    @classmethod
     def _from_ibis_String(cls, dtype: dt.String) -> sge.DataType:
         length = dtype.length if dtype.length is not None else cls.max_varchar_length
         return sge.DataType(

@@ -31,10 +31,6 @@ if TYPE_CHECKING:
     import pandas as pd
     import pyarrow as pa
 
-# The driver returns Python datetimes, which hold microseconds, so report no
-# more than 6 fractional digits even if the column is declared with more.
-_MAX_TIMESTAMP_SCALE = 6
-
 
 def _temporary_properties():
     # Db2 deletes the rows of a GLOBAL TEMPORARY table at every commit by
@@ -373,7 +369,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
             if type_name in ("DECIMAL", "NUMERIC"):
                 type_str = f"{type_name}({length},{scale})"
             elif type_name == "TIMESTAMP":
-                type_str = f"TIMESTAMP({min(scale, _MAX_TIMESTAMP_SCALE)})"
+                type_str = f"TIMESTAMP({scale})"
             elif type_name in ("VARCHAR", "CHARACTER", "VARBINARY"):
                 type_str = f"{type_name}({length})"
             else:

@@ -441,6 +441,18 @@ def test_list_tables_database_argument(con, temp_table):
             pass
 
 
+@pytest.mark.parametrize("digits", [9, 12])
+def test_get_schema_clamps_timestamp_scale_at_nine(con, temp_table, digits):
+    with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" (x TIMESTAMP({digits}))'):
+        pass
+    try:
+        expected = ibis.schema({"X": "timestamp(9)"})
+        assert con.get_schema(temp_table) == expected
+        assert con.table(temp_table).schema() == expected
+    finally:
+        con.drop_table(temp_table, force=True)
+
+
 def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
     import pandas as pd
 
