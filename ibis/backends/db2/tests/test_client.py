@@ -384,13 +384,7 @@ def test_schema_round_trip(con, temp_table, schema):
         con.drop_table(temp_table, force=True)
 
 
-def test_sql_schema_keeps_bit_data_length(con, temp_table):
-    # FOR BIT DATA is not ordinary character data, so it must not be normalised
-    # to an unbounded string like VARCHAR(32672). The `string(32672)` asserted
-    # here only preserves the current bounded-string reconstruction through
-    # `con.sql()`. It does not claim that string is the right type for a binary
-    # column: `get_schema()` maps it to binary, and that mismatch is a separate
-    # issue.
+def test_sql_schema_matches_get_schema(con, temp_table):
     with con._safe_raw_sql(
         f'CREATE TABLE "{temp_table}" ("a" VARCHAR(32672),'
         ' "b" VARCHAR(32672) FOR BIT DATA)'
@@ -398,8 +392,8 @@ def test_sql_schema_keeps_bit_data_length(con, temp_table):
         pass
     try:
         schema = con.sql(f'SELECT * FROM "{temp_table}"').schema()
-        assert schema["a"] == dt.string
-        assert schema["b"] == dt.String(length=32672)
+        assert schema == con.get_schema(temp_table)
+        assert schema["b"] == dt.binary
     finally:
         con.drop_table(temp_table, force=True)
 

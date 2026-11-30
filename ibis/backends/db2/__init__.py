@@ -22,7 +22,6 @@ from ibis.backends import CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
 from ibis.backends.db2.converter import Db2PandasData
 from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers.db2 import Db2Compiler
-from ibis.backends.sql.datatypes import Db2Type
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -35,16 +34,6 @@ if TYPE_CHECKING:
 # The driver returns Python datetimes, which hold microseconds, so report no
 # more than 6 fractional digits even if the column is declared with more.
 _MAX_TIMESTAMP_SCALE = 6
-
-# Result-set column kinds reported by ibm_db.field_type that map to a single
-# Ibis type, regardless of precision or scale.
-_SIMPLE_FIELD_TYPES = {
-    "bigint": dt.Int64,
-    "blob": dt.Binary,
-    "clob": dt.String,
-    "date": dt.Date,
-    "time": dt.Time,
-}
 
 
 def _temporary_properties():
@@ -687,80 +676,42 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         import ibm_db
         import ibm_db_dbi
 
-        # Prepare the statement to read its result-set metadata without running
-        # it. `conn_handler` is the native handle of ibm_db_dbi.Connection; the
-        # driver has no other accessor. Deferred prepare is turned off so that
-        # the server validates the statement now, instead of a bad one looking
-        # like an empty schema.
+        query = query.rstrip(" \t\r\n;")
         try:
             stmt = ibm_db.prepare(
                 self.con.conn_handler,
                 query,
                 {ibm_db.SQL_ATTR_DEFERRED_PREPARE: 0},
             )
-            num_fields = ibm_db.num_fields(stmt)
         except Exception as e:
-            # ibm_db raises a bare Exception; raise the DB-API error that
-            # cursor.execute() raises for the same bad query.
             raise ibm_db_dbi.ProgrammingError(str(e)) from e
         try:
-            names = [ibm_db.field_name(stmt, i) for i in range(num_fields)]
-            # Db2 allows a query to return the same label twice (`SELECT 1 AS a,
-            # 2 AS a`, or `SELECT *` over a join with a shared column), but a
-            # schema cannot hold both. Collapsing them would give a schema with
-            # fewer columns than the result.
-            if duplicates := sorted({name for name in names if names.count(name) > 1}):
-                raise exc.IntegrityError(
-                    f"Duplicate column name(s) in the query result: {duplicates}. "
-                    "Give each column an explicit alias with AS, or pass `schema=` "
-                    "to `sql()`."
-                )
-            fields = {}
-            for i in range(num_fields):
-                kind = ibm_db.field_type(stmt, i)
-                precision = ibm_db.field_precision(stmt, i)
-                scale = ibm_db.field_scale(stmt, i)
-                nullable = bool(ibm_db.field_nullable(stmt, i))
-
-                if kind in _SIMPLE_FIELD_TYPES:
-                    ibis_type = _SIMPLE_FIELD_TYPES[kind](nullable=nullable)
-                elif kind == "int":
-                    # The driver reports BOOLEAN as a 1-digit int; no other Db2
-                    # integer type has precision 1 (SMALLINT is 5, INTEGER is 10).
-                    if precision == 1:
-                        ibis_type = dt.Boolean(nullable=nullable)
-                    elif precision <= 5:
-                        ibis_type = dt.Int16(nullable=nullable)
-                    else:
-                        ibis_type = dt.Int32(nullable=nullable)
-                elif kind == "timestamp":
-                    ibis_type = dt.Timestamp(
-                        scale=min(scale, _MAX_TIMESTAMP_SCALE), nullable=nullable
-                    )
-                elif kind == "decimal":
-                    ibis_type = dt.Decimal(precision, scale, nullable=nullable)
-                elif kind == "real":
-                    # REAL has 7 digits of precision; DOUBLE and DECFLOAT have more
-                    float_type = dt.Float32 if precision <= 7 else dt.Float64
-                    ibis_type = float_type(nullable=nullable)
-                elif kind == "string":
-                    # Same canonicalisation as `Db2Type._from_sqlglot_VARCHAR`,
-                    # for character data only. FOR BIT DATA and binary columns
-                    # report a display size of twice their length.
-                    if (
-                        precision == Db2Type.max_varchar_length
-                        and ibm_db.field_display_size(stmt, i) == precision
-                    ):
-                        precision = None
-                    ibis_type = dt.String(length=precision, nullable=nullable)
-                else:
-                    raise exc.UnsupportedBackendType(
-                        f"Unsupported Db2 result column type: {kind!r}"
-                    )
-                fields[names[i]] = ibis_type
-            return sch.Schema(fields)
+            names = [ibm_db.field_name(stmt, i) for i in range(ibm_db.num_fields(stmt))]
         finally:
             ibm_db.free_stmt(stmt)
+
+        if duplicates := sorted({name for name in names if names.count(name) > 1}):
+            raise exc.IntegrityError(
+                f"Duplicate column name(s) in the query result: {duplicates}. "
+                "Give each column an explicit alias with AS, or pass `schema=` "
+                "to `sql()`."
+            )
+
+        view_name = util.gen_name("db2_metadata")
+        view = sg.table(view_name, quoted=self.compiler.quoted).sql(self.dialect)
+        columns = ", ".join(f'"c{i}"' for i in range(len(names)))
+
+        # Db2 views need named columns and can't end in ORDER BY
+        with self._safe_raw_sql(
+            f"CREATE VIEW {view} ({columns}) AS SELECT * FROM ({query})"  # noqa: S608
+        ):
+            pass
+        try:
+            types = self.get_schema(view_name).types
+        finally:
+            with self._safe_raw_sql(f"DROP VIEW {view}"):
+                pass
+        return sch.Schema(dict(zip(names, types)))
 
     def _register_in_memory_table(self, op: ops.InMemoryTable) -> None:
         schema = op.schema
