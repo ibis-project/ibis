@@ -404,20 +404,6 @@ def test_sql_schema_keeps_bit_data_length(con, temp_table):
         con.drop_table(temp_table, force=True)
 
 
-@pytest.fixture
-def join_tables(con, temp_table):
-    other = gen_name("db2_test_other")
-    for name in (temp_table, other):
-        with con._safe_raw_sql(f'CREATE TABLE "{name}" ("id" INTEGER, "y" INTEGER)'):
-            pass
-        with con._safe_raw_sql(f'INSERT INTO "{name}" VALUES (1, 10), (2, 20)'):
-            pass
-    try:
-        yield temp_table, other
-    finally:
-        con.drop_table(other, force=True)
-
-
 def test_sql_duplicate_labels_raise(con):
     with pytest.raises(com.IntegrityError, match=r"\['A'\].*alias"):
         con.sql("SELECT 1 AS a, 2 AS a FROM SYSIBM.SYSDUMMY1").schema()
