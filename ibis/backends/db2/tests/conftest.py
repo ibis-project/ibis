@@ -55,7 +55,7 @@ def pytest_collection_modifyitems(items, config):  # noqa: ARG001
 
 class TestConf(ServiceBackendTest):
     check_dtype = False
-    force_sort = True  # Db2 does not guarantee row order without ORDER BY
+    force_sort = True
     returned_timestamp_unit = "s"
     supports_arrays = False
     supports_structs = False
