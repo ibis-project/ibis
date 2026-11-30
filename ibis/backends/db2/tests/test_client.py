@@ -426,6 +426,24 @@ def test_sql_labels_that_are_not_duplicates(con, query, columns, expected):
     assert expr.execute().values.tolist() == expected
 
 
+def test_list_tables_database_argument(con, temp_table):
+    schema = f"S{uuid.uuid4().hex.upper()}"[:20]
+
+    with con._safe_raw_sql(f'CREATE SCHEMA "{schema}"'):
+        pass
+    try:
+        con.create_table(temp_table, schema={"a": "int32"}, database=schema)
+        assert temp_table not in con.list_tables()
+        for database in (schema, (schema,), (None, schema)):
+            assert con.list_tables(database=database) == [temp_table]
+        with pytest.raises(com.UnsupportedArgumentError):
+            con.list_tables(database=(DB2_DATABASE, schema))
+    finally:
+        con.drop_table(temp_table, database=schema, force=True)
+        with con._safe_raw_sql(f'DROP SCHEMA "{schema}" RESTRICT'):
+            pass
+
+
 def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
     import pandas as pd
 

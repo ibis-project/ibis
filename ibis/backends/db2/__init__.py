@@ -22,6 +22,7 @@ from ibis import util
 from ibis.backends import CanListDatabase, HasCurrentDatabase, PyArrowExampleLoader
 from ibis.backends.db2.converter import Db2PandasData
 from ibis.backends.sql import SQLBackend
+from ibis.backends.sql.compilers.base import C
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -311,21 +312,28 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
                 yield (tuple(map(dt.normalize, dtypes, row)) for row in batch)
 
     def list_tables(
-        self, like: str | None = None, database: str | None = None
+        self, *, like: str | None = None, database: tuple[str, str] | str | None = None
     ) -> list[str]:
-        query = """
-            SELECT TABNAME
-            FROM SYSCAT.TABLES
-            WHERE TABSCHEMA = COALESCE(?, CURRENT SCHEMA)
-            AND TYPE IN ('T', 'V', 'G')
-        """
+        table_loc = self._to_sqlglot_table(database)
+        catalog, db = self._to_catalog_db_tuple(table_loc)
+        if catalog is not None:
+            raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
 
-        cursor = self.con.cursor()
-        try:
-            cursor.execute(query, (database,))
+        query = (
+            sg.select(C.TABNAME)
+            .from_(sg.table("TABLES", db="SYSCAT"))
+            .where(
+                C.TABSCHEMA.eq(
+                    self.compiler.f.coalesce(
+                        sge.convert(db), sge.Var(this="CURRENT SCHEMA")
+                    )
+                ),
+                C.TYPE.isin("T", "V", "G"),
+            )
+        )
+
+        with self._safe_raw_sql(query) as cursor:
             tables = [row[0] for row in cursor.fetchall()]
-        finally:
-            cursor.close()
 
         return self._filter_with_like(tables, like)
 
