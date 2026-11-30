@@ -1009,6 +1009,11 @@ def test_unsigned_integer_type(con, temp_table):
             id="clickhouse",
         ),
         param("datafusion://", marks=mark.datafusion, id="datafusion"),
+        param(
+            "db2://db2inst1:ibistest@localhost:50000/ibistest",
+            marks=mark.db2,
+            id="db2",
+        ),
         param("impala://localhost:21050/default", marks=mark.impala, id="impala"),
         param("mysql://ibis:ibis@localhost:3306", marks=mark.mysql, id="mysql"),
         param(

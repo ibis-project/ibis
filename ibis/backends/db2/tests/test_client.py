@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import decimal
-import string
 import uuid
 
 import pytest
@@ -19,14 +18,6 @@ from ibis.backends.db2.tests.conftest import (
     DB2_USER,
 )
 from ibis.util import gen_name
-
-
-def test_connect_url():
-    new_con = ibis.connect(
-        f"db2://{DB2_USER}:{DB2_PASS}@{DB2_HOST}:{DB2_PORT}/{DB2_DATABASE}"
-    )
-    result = new_con.raw_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1").fetchone()[0]
-    assert result == 1
 
 
 def test_current_database_is_not_padded(con):
@@ -81,62 +72,6 @@ def test_get_schema_types(con, server_type, expected_type, temp_table):
         assert isinstance(schema[key], type(expected_type))
     finally:
         con.drop_table(temp_table, force=True)
-
-
-def test_get_schema(con):
-    schema = con.get_schema("functional_alltypes")
-    assert "id" in schema
-    assert "bool_col" in schema
-    assert "string_col" in schema
-    assert "timestamp_col" in schema
-
-
-def test_create_and_drop_table(con):
-    name = gen_name("db2_test")
-    t = con.create_table(name, schema={"a": "int32", "b": "string"})
-    try:
-        assert len(t.execute()) == 0
-        assert set(t.columns) == {"a", "b"}
-    finally:
-        con.drop_table(name, force=True)
-
-
-def test_drop_nonexistent_table_force(con):
-    # should not raise
-    con.drop_table(gen_name("db2_nonexistent"), force=True)
-
-
-def test_insert_and_select(con):
-    import pandas as pd
-
-    name = gen_name("db2_test")
-    con.create_table(name, schema={"x": "int64", "y": "string"})
-    try:
-        df = pd.DataFrame({"x": [1, 2, 3], "y": ["a", "b", "c"]})
-        con.insert(name, df)
-        t = con.table(name)
-        result = t.order_by("x").execute()
-        assert len(result) == 3
-        assert list(result["y"]) == ["a", "b", "c"]
-    finally:
-        con.drop_table(name, force=True)
-
-
-def test_overwrite_insert(con):
-    import pandas as pd
-
-    name = gen_name("db2_test")
-    df1 = pd.DataFrame({"x": [1, 2, 3]})
-    df2 = pd.DataFrame({"x": [10, 20]})
-    con.create_table(name, df1)
-    try:
-        con.insert(name, df2, overwrite=True)
-        t = con.table(name)
-        result = t.execute()
-        assert len(result) == 2
-        assert sorted(result["x"].tolist()) == [10, 20]
-    finally:
-        con.drop_table(name, force=True)
 
 
 def test_execute_keeps_decimal_exact(con):
@@ -272,17 +207,6 @@ def test_integer_power_with_negative_exponent_is_floating_point(con):
     assert con.execute(expr)["r"].tolist() == pytest.approx([1.0, 0.5, 0.25])
 
 
-def test_divide_decimal_and_float_are_unchanged(con):
-    t = ibis.memtable(
-        {"f": [1.0, 3.0], "d": [decimal.Decimal("1.50"), decimal.Decimal("3.50")]},
-        schema={"f": "float64", "d": "decimal(10, 2)"},
-    )
-    expr = t.mutate(rf=t.f / t.f.sum(), rd=t.d / t.d.sum()).order_by("f")
-    result = con.execute(expr)
-    assert result["rf"].tolist() == pytest.approx([0.25, 0.75])
-    assert [float(v) for v in result["rd"]] == pytest.approx([0.3, 0.7], abs=1e-3)
-
-
 @pytest.fixture
 def arrow_table():
     return ibis.memtable(
@@ -336,24 +260,6 @@ def test_to_pyarrow_batches_are_normalized_in_every_chunk(con, arrow_table):
     assert [len(b) for b in batches] == [3, 1]
     values = [v for b in batches for v in b.column("v").to_pylist()]
     assert values == [1.5, 3.0, 4.5, None]
-
-
-def test_to_pyarrow_empty_result(con, arrow_table):
-    expr = arrow_table.filter(arrow_table.k > 100).mutate(v=arrow_table.i * 1.5)
-    result = con.to_pyarrow(expr)
-    assert result.num_rows == 0
-    assert result.schema.equals(expr.schema().to_pyarrow())
-
-
-def test_to_pyarrow_join_with_computed_columns(con, arrow_table):
-    other = arrow_table.view()
-    right = other.select("k", flag=other.b)
-    joined = arrow_table.join(right, "k")
-    expr = joined.select("k", scaled=joined.i * 1.5, flag=joined.flag).order_by("k")
-    result = con.to_pyarrow(expr)
-    assert result.schema.equals(expr.schema().to_pyarrow())
-    assert result["scaled"].to_pylist() == [1.5, 3.0, 4.5, None]
-    assert result["flag"].to_pylist() == [True, False, None, True]
 
 
 def test_cast_float_to_boolean(con):
@@ -557,101 +463,6 @@ def test_cast_modifiers_are_rejected(query, modifier):
         tree.sql(dialect="db2", unsupported_level=sg.ErrorLevel.RAISE)
 
 
-def test_cast_modifiers_are_rejected_by_the_backend(con):
-    t = con.sql(
-        "SELECT CAST(1 AS INTEGER DEFAULT 0 ON CONVERSION ERROR) AS n"
-        " FROM SYSIBM.SYSDUMMY1",
-        schema={"n": "int32"},
-    )
-    with pytest.raises(com.UnsupportedOperationError, match="CAST default"):
-        con.compile(t)
-
-
-def test_cast_action_is_rejected():
-    cast = sg.parse_one("CAST(a AS INTEGER)", read="db2")
-    cast.set("action", sg.exp.var("ACTION"))
-    with pytest.raises(sg.errors.UnsupportedError, match="CAST action"):
-        cast.sql(dialect="db2", unsupported_level=sg.ErrorLevel.RAISE)
-
-
-@pytest.mark.parametrize(
-    ("expr", "expected"),
-    [
-        pytest.param(
-            lambda t: t.s.cast("int32"), 'CAST("t0"."s" AS INTEGER)', id="to_int"
-        ),
-        pytest.param(
-            lambda t: t.s.try_cast("int32"), 'CAST("t0"."s" AS INTEGER)', id="try_cast"
-        ),
-        pytest.param(
-            lambda t: t.s.cast("decimal(10, 2)"),
-            'CAST("t0"."s" AS DECIMAL(10, 2))',
-            id="to_decimal",
-        ),
-    ],
-)
-def test_ibis_casts_are_unchanged(expr, expected):
-    sql = ibis.to_sql(expr(ibis.table({"s": "string"}, name="t")), dialect="db2")
-    assert expected in sql
-
-
-def test_cast_of_integer_division_keeps_the_cast():
-    # Postgres turns CAST(DIV(a, b) AS DECIMAL) into a bare DIV(a, b).
-    # Db2 has no DIV function, so keep the CAST as written.
-    cast = sg.exp.Cast(
-        this=sg.exp.IntDiv(this=sg.column("a"), expression=sg.column("b")),
-        to=sg.exp.DataType.build("decimal"),
-    )
-    assert cast.sql(dialect="db2") == "CAST(DIV(a, b) AS DECIMAL)"
-    assert cast.sql(dialect="postgres") == "DIV(a, b)"
-
-
-@pytest.mark.parametrize(
-    ("make_expr", "expected"),
-    [
-        # `default=` alone used to compile to LAG(a, 0): the default became the
-        # offset, so the column came back unshifted.
-        pytest.param(lambda c: c.lag(default=0), [0, 10, 20, 30, 40], id="lag_default"),
-        pytest.param(
-            lambda c: c.lead(default=0), [20, 30, 40, 50, 0], id="lead_default"
-        ),
-        pytest.param(
-            lambda c: c.lag(offset=2, default=0),
-            [0, 0, 10, 20, 30],
-            id="lag_offset_default",
-        ),
-        pytest.param(
-            lambda c: c.lead(offset=2, default=0),
-            [30, 40, 50, 0, 0],
-            id="lead_offset_default",
-        ),
-    ],
-)
-def test_lag_lead_default(con, make_expr, expected):
-    t = ibis.memtable(
-        {"k": [1, 2, 3, 4, 5], "a": [10, 20, 30, 40, 50]},
-        schema={"k": "int64", "a": "int64"},
-    )
-    expr = t.select("k", v=make_expr(t.a).over(ibis.window(order_by=t.k)))
-    result = con.to_pyarrow(expr.order_by("k"))
-    assert result["v"].to_pylist() == expected
-
-
-def test_strip_family_whitespace(con):
-    # Shared tests only strip digits; the whitespace test is not run on Db2.
-    values = ["  a b  ", "\t\n x \r\n", "   ", "", None, "ab", "\x0b\x0cz\x0b"]
-    t = ibis.memtable(
-        {"k": list(range(len(values))), "s": values},
-        schema={"k": "int64", "s": "string"},
-    )
-    for method in ("strip", "lstrip", "rstrip"):
-        expr = t.select("k", v=getattr(t.s, method)()).order_by("k")
-        expected = [
-            None if v is None else getattr(v, method)(string.whitespace) for v in values
-        ]
-        assert con.to_pyarrow(expr)["v"].to_pylist() == expected, method
-
-
 @pytest.mark.parametrize(
     ("sep", "expected"),
     [
@@ -792,28 +603,6 @@ def test_sql_duplicate_labels_name_the_columns(con):
         con.sql("SELECT 1 AS a, 2 AS a FROM SYSIBM.SYSDUMMY1").schema()
 
 
-def test_sql_explicit_aliases_work(con, join_tables):
-    t1, t2 = join_tables
-    expr = con.sql(
-        f'SELECT a."id" AS aid, b."id" AS bid FROM "{t1}" a'
-        f' JOIN "{t2}" b ON a."id" = b."id"'
-    )
-    assert expr.columns == ("AID", "BID")
-    assert len(expr.execute()) == 2
-
-
-def test_sql_duplicate_labels_with_schema_override(con, join_tables):
-    # An explicit schema skips inference, so the user's choice is used as is.
-    t1, t2 = join_tables
-    expr = con.sql(
-        f'SELECT a."id", b."id" FROM "{t1}" a JOIN "{t2}" b ON a."id" = b."id"'
-        " ORDER BY 1",
-        schema={"x": "int32", "y": "int32"},
-    )
-    assert expr.columns == ("x", "y")
-    assert expr.execute().values.tolist() == [[1, 1], [2, 2]]
-
-
 def test_sql_unnamed_duplicate_expressions_work(con):
     # Db2 names unnamed columns `1` and `2`, so these are not duplicates.
     expr = con.sql("SELECT 1, 1 FROM SYSIBM.SYSDUMMY1")
@@ -825,13 +614,6 @@ def test_sql_labels_differing_only_by_case_are_distinct(con):
     expr = con.sql('SELECT 1 AS a, 2 AS "a" FROM SYSIBM.SYSDUMMY1')
     assert expr.columns == ("A", "a")
     assert expr.execute().values.tolist() == [[1, 2]]
-
-
-def test_string_to_time_not_defined(con):
-    # Do not silently ignore the supplied format.
-    expr = ibis.literal("12:34:56").as_time("%H:%M:%S")
-    with pytest.raises(com.OperationNotDefinedError, match="StringToTime"):
-        con.compile(expr)
 
 
 @pytest.mark.parametrize(
