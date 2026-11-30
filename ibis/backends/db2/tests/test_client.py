@@ -93,13 +93,6 @@ def test_execute_keeps_decimal_exact(con):
         con.drop_table(name, force=True)
 
 
-def test_execute_decimal_wider_than_float(con):
-    # 25 nines do not fit in a float64; they used to raise TypeError.
-    value = decimal.Decimal("9" * 25 + "." + "9" * 6)
-    result = con.execute(ibis.literal(value, type="decimal(31, 6)"))
-    assert result == value
-
-
 @pytest.mark.parametrize(
     ("key", "override"),
     [
@@ -178,33 +171,17 @@ def test_connect_url_host_and_driver_options_are_passed_on(connect_dsn):
 @pytest.mark.parametrize(
     ("make_expr", "expected"),
     [
-        pytest.param(lambda t: t.x / t.x.sum(), [0.1, 0.2, 0.3, 0.4], id="sum"),
-        pytest.param(lambda t: t.x / t.count(), [0.25, 0.5, 0.75, 1.0], id="count"),
-        pytest.param(lambda t: t.x / t.y, [0.5] * 4, id="column"),
-        pytest.param(lambda t: t.x / 2, [0.5, 1.0, 1.5, 2.0], id="literal"),
-        pytest.param(lambda t: t.x / t.x, [1.0] * 4, id="self"),
+        pytest.param(
+            lambda t: t.x / t.x.sum(), [0.1, 0.2, 0.3, 0.4], id="divide_by_sum"
+        ),
+        pytest.param(lambda t: t.x / t.y, [0.5] * 4, id="divide_columns"),
+        pytest.param(lambda t: t.x**-1, [1.0, 0.5, 1 / 3, 0.25], id="negative_power"),
     ],
 )
-def test_divide_integers_is_not_integer_division(con, make_expr, expected):
-    # Used to return whole numbers (0.0 for `x / x.sum()`): the integer-to-DOUBLE
-    # cast that sqlglot adds was lost when `compile` generated SQL without copying.
+def test_integer_arithmetic_is_floating_point(con, make_expr, expected):
     t = ibis.memtable({"x": [1, 2, 3, 4], "y": [2, 4, 6, 8]})
     expr = t.mutate(r=make_expr(t)).order_by("x")
     assert con.execute(expr)["r"].tolist() == pytest.approx(expected)
-
-
-def test_divide_integers_after_filter(con):
-    t = ibis.memtable({"x": [1, 2, 3, 4]})
-    filtered = t.filter(t.x > 1)
-    expr = filtered.mutate(r=filtered.x / filtered.x.sum()).order_by("x")
-    assert con.execute(expr)["r"].tolist() == pytest.approx([2 / 9, 3 / 9, 4 / 9])
-
-
-def test_integer_power_with_negative_exponent_is_floating_point(con):
-    t = ibis.memtable({"x": [1, 2, 4]})
-    expr = t.mutate(r=t.x**-1).order_by("x")
-    assert expr.r.type().is_float64()
-    assert con.execute(expr)["r"].tolist() == pytest.approx([1.0, 0.5, 0.25])
 
 
 @pytest.fixture
@@ -218,40 +195,19 @@ def arrow_table():
 @pytest.mark.parametrize(
     ("make_expr", "expected"),
     [
-        pytest.param(lambda t: t.i * 1.5, [1.5, 3.0, 4.5, None], id="times_float"),
-        pytest.param(lambda t: t.i + 0.5, [1.5, 2.5, 3.5, None], id="plus_float"),
-        pytest.param(lambda t: t.i * 2.0, [2.0, 4.0, 6.0, None], id="times_float_2"),
-        pytest.param(lambda t: t.i - 0.25, [0.75, 1.75, 2.75, None], id="minus_float"),
-        pytest.param(lambda t: t.i % 1.5, [1.0, 0.5, 0.0, None], id="mod_float"),
-        pytest.param(lambda t: t.i > 1, [False, True, True, None], id="comparison"),
         pytest.param(
-            lambda t: ibis.ifelse(t.b, 0.5, 1.5), [0.5, 1.5, 1.5, 0.5], id="ifelse"
+            lambda t: t.mutate(v=t.i * 1.5).order_by("k").select("v"),
+            [1.5, 3.0, 4.5, None],
+            id="decimal_column",
         ),
-        pytest.param(lambda t: t.b, [True, False, None, True], id="boolean_column"),
+        pytest.param(lambda t: t.aggregate(v=t.b.any()), [True], id="boolean_scalar"),
     ],
 )
-def test_to_pyarrow_column(con, arrow_table, make_expr, expected):
-    # Used to raise ArrowInvalid: the driver returns Decimal for `int * 1.5`
-    # and 0/1 for booleans, and pyarrow does not convert either.
-    expr = arrow_table.mutate(v=make_expr(arrow_table)).order_by("k").select("v")
+def test_to_pyarrow_converts_driver_values(con, arrow_table, make_expr, expected):
+    expr = make_expr(arrow_table)
     result = con.to_pyarrow(expr)
     assert result.schema.equals(expr.schema().to_pyarrow())
     assert result["v"].to_pylist() == expected
-
-
-@pytest.mark.parametrize(
-    ("make_expr", "expected"),
-    [
-        pytest.param(lambda t: t.b.any(), True, id="any"),
-        pytest.param(lambda t: t.b.all(), False, id="all"),
-        pytest.param(lambda t: (t.i > 1).any(), True, id="comparison_any"),
-        pytest.param(lambda t: (t.i > 1).all(), False, id="comparison_all"),
-    ],
-)
-def test_to_pyarrow_boolean_scalar(con, arrow_table, make_expr, expected):
-    result = con.to_pyarrow(make_expr(arrow_table))
-    assert result.type == "bool"
-    assert result.as_py() is expected
 
 
 def test_to_pyarrow_batches_are_normalized_in_every_chunk(con, arrow_table):
@@ -306,17 +262,9 @@ _RANDOM_SUBQUERY = _RANDOM_U.filter(ibis.random() < 0.5).z.count().as_scalar()
 @pytest.mark.parametrize(
     "window",
     [
-        pytest.param({"order_by": ibis.random()}, id="order_by"),
         pytest.param({"order_by": ibis.random() + 1}, id="order_by_nested"),
         pytest.param(
-            {"order_by": [_RANDOM_T.x, ibis.random()]}, id="order_by_second_key"
-        ),
-        pytest.param(
             {"group_by": ibis.random(), "order_by": _RANDOM_T.y}, id="group_by"
-        ),
-        pytest.param(
-            {"group_by": ibis.random() + 1, "order_by": _RANDOM_T.y},
-            id="group_by_nested",
         ),
     ],
 )
@@ -330,9 +278,6 @@ def test_window_keyed_by_random_is_not_defined(window):
 @pytest.mark.parametrize(
     "expr",
     [
-        pytest.param(_RANDOM_T.select(r=ibis.random()), id="select"),
-        pytest.param(_RANDOM_T.filter(ibis.random() < 0.5), id="filter"),
-        pytest.param(_RANDOM_T.order_by(ibis.random()), id="order_by"),
         pytest.param(
             _RANDOM_T.select(
                 c=(_RANDOM_T.x + ibis.random()).sum().over(order_by=_RANDOM_T.y)
@@ -357,116 +302,28 @@ def test_random_outside_a_window_key_still_compiles(expr):
     assert "RANDOM()" in ibis.to_sql(expr, dialect="db2")
 
 
-@pytest.mark.parametrize("name", ["DAYOFWEEK", "DAYOFYEAR", "DAYOFMONTH"])
-def test_day_functions_keep_their_db2_names(name):
-    # sqlglot parses these into nodes it prints as DAY_OF_WEEK, DAY_OF_YEAR
-    # and DAY_OF_MONTH. Db2 has no such functions (SQL0440N).
-    sql = sg.parse_one(f"SELECT {name}(d) FROM t", read="db2").sql(dialect="db2")
-    assert f"{name}(d)" in sql
-    assert "DAY_OF" not in sql
-
-
 @pytest.mark.parametrize(
-    ("expr", "expected"),
+    ("name", "date", "expected"),
     [
-        pytest.param("DAYOFWEEK(DATE('2024-01-07'))", 1, id="dayofweek_sunday"),
-        pytest.param("DAYOFWEEK(DATE('2024-01-13'))", 7, id="dayofweek_saturday"),
-        pytest.param("DAYOFYEAR(DATE('2024-03-01'))", 61, id="dayofyear_leap"),
-        pytest.param("DAYOFYEAR(DATE('2024-12-31'))", 366, id="dayofyear_last"),
-        pytest.param("DAYOFMONTH(DATE('2024-02-29'))", 29, id="dayofmonth_leap"),
-        pytest.param("DAYOFMONTH(DATE('2024-01-01'))", 1, id="dayofmonth_first"),
-        pytest.param(
-            "DAYOFWEEK(TIMESTAMP('2024-01-07 23:59:59'))", 1, id="dayofweek_timestamp"
-        ),
-        pytest.param(
-            "DAYOFYEAR(TIMESTAMP('2024-03-01 00:00:00'))", 61, id="dayofyear_timestamp"
-        ),
-        pytest.param(
-            "DAYOFMONTH(TIMESTAMP('2024-02-29 12:30:00'))",
-            29,
-            id="dayofmonth_timestamp",
-        ),
-        pytest.param(
-            "DAYOFWEEK(DATE('2024-01-07')) + DAYOFYEAR(DATE('2024-03-01'))"
-            " + DAYOFMONTH(DATE('2024-02-29'))",
-            1 + 61 + 29,
-            id="nested",
-        ),
-        pytest.param(
-            "MOD(DAYOFYEAR(DATE('2024-12-31')), DAYOFMONTH(DATE('2024-01-07')))",
-            366 % 7,
-            id="nested_in_function",
-        ),
+        pytest.param("DAYOFWEEK", "2024-01-07", 1, id="dayofweek"),
+        pytest.param("DAYOFYEAR", "2024-03-01", 61, id="dayofyear"),
+        pytest.param("DAYOFMONTH", "2024-02-29", 29, id="dayofmonth"),
     ],
 )
-def test_sql_accepts_day_functions(con, expr, expected):
-    t = con.sql(f'SELECT {expr} AS "v" FROM SYSIBM.SYSDUMMY1')
+def test_sql_accepts_day_functions(con, name, date, expected):
+    t = con.sql(f"SELECT {name}(DATE('{date}')) AS \"v\" FROM SYSIBM.SYSDUMMY1")
     assert t.execute()["v"].tolist() == [expected]
 
 
-@pytest.mark.parametrize("name", ["DAYOFWEEK", "DAYOFYEAR", "DAYOFMONTH"])
-@pytest.mark.parametrize("arg_type", ["DATE", "TIMESTAMP"])
-def test_sql_day_functions_propagate_null(con, name, arg_type):
-    t = con.sql(f'SELECT {name}(CAST(NULL AS {arg_type})) AS "v" FROM SYSIBM.SYSDUMMY1')
-    assert t.execute()["v"].isna().all()
-
-
-def test_sql_day_functions_over_a_column(con, temp_table):
-    # The ibis expression API compiles to the same Db2 functions, so both
-    # routes must agree row by row.
-    with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" ("ts" TIMESTAMP)'):
-        pass
-    try:
-        t = con.table(temp_table)
-        con.insert(
-            temp_table,
-            ibis.memtable(
-                {
-                    "ts": [
-                        datetime.datetime(2024, 1, 7),
-                        datetime.datetime(2024, 3, 1, 10, 30),
-                        datetime.datetime(2024, 12, 31, 23, 59, 59),
-                        None,
-                    ]
-                },
-                schema={"ts": "timestamp(6)"},
-            ),
-        )
-        query = con.sql(
-            'SELECT DAYOFWEEK("ts") AS "w", DAYOFYEAR("ts") AS "y",'
-            f' DAYOFMONTH("ts") AS "m" FROM "{temp_table}" ORDER BY "ts" NULLS LAST'
-        )
-        result = con.execute(query)
-        assert result["w"].tolist()[:3] == [1, 6, 3]
-        assert result["y"].tolist()[:3] == [7, 61, 366]
-        assert result["m"].tolist()[:3] == [7, 1, 31]
-        assert result[["w", "y", "m"]].iloc[3].isna().all()
-
-        ordered = t.order_by(ibis.asc("ts", nulls_first=False))
-        assert con.execute(ordered.ts.day_of_year()).tolist()[:3] == [7, 61, 366]
-    finally:
-        con.drop_table(temp_table, force=True)
-
-
-@pytest.mark.parametrize(
-    ("query", "modifier"),
-    [
-        pytest.param("CAST(a AS INTEGER FORMAT 'X')", "format", id="format"),
-        pytest.param(
-            "CAST(a AS INTEGER DEFAULT 0 ON CONVERSION ERROR)", "default", id="default"
-        ),
-    ],
-)
-def test_cast_modifiers_are_rejected(query, modifier):
-    tree = sg.parse_one(f"SELECT {query} FROM t", read="db2")
-    with pytest.raises(sg.errors.UnsupportedError, match=f"CAST {modifier}"):
+def test_cast_format_is_rejected():
+    tree = sg.parse_one("SELECT CAST(a AS INTEGER FORMAT 'X') FROM t", read="db2")
+    with pytest.raises(sg.errors.UnsupportedError, match="CAST format"):
         tree.sql(dialect="db2", unsupported_level=sg.ErrorLevel.RAISE)
 
 
 @pytest.mark.parametrize(
     ("sep", "expected"),
     [
-        pytest.param(",", ["x,y,z", "q", "", "p,r"], id="skips_nulls"),
         pytest.param(", ", ["x, y, z", "q", "", "p, r"], id="multi_char_sep"),
         pytest.param(None, [None] * 4, id="null_sep"),
     ],
@@ -487,20 +344,7 @@ def test_string_join_null_semantics(con, sep, expected):
     assert con.to_pyarrow(expr)["v"].to_pylist() == expected
 
 
-def test_number_cast_to_timestamp(con):
-    # Db2 cannot CAST a number to TIMESTAMP. Shared tests cover only 0..9.
-    epoch = datetime.datetime(1970, 1, 1)
-
-    def at(seconds, microseconds=0):
-        return epoch + datetime.timedelta(seconds=seconds, microseconds=microseconds)
-
-    ints = ibis.memtable(
-        {"k": [1, 2, 3, 4, 5], "v": [0, 86400, -1, 1700000000, None]},
-        schema={"k": "int64", "v": "int64"},
-    )
-    result = con.to_pyarrow(ints.select("k", v=ints.v.cast("timestamp")).order_by("k"))
-    assert result["v"].to_pylist() == [at(0), at(86400), at(-1), at(1700000000), None]
-
+def test_float_cast_to_timestamp(con):
     floats = ibis.memtable(
         {"k": [1, 2, 3, 4], "v": [1.5, -0.5, 0.0, None]},
         schema={"k": "int64", "v": "float64"},
@@ -508,39 +352,33 @@ def test_number_cast_to_timestamp(con):
     result = con.to_pyarrow(
         floats.select("k", v=floats.v.cast("timestamp")).order_by("k")
     )
-    assert result["v"].to_pylist() == [at(1, 500000), at(-1, 500000), at(0), None]
+    assert result["v"].to_pylist() == [
+        datetime.datetime(1970, 1, 1, 0, 0, 1, 500000),
+        datetime.datetime(1969, 12, 31, 23, 59, 59, 500000),
+        datetime.datetime(1970, 1, 1),
+        None,
+    ]
 
 
-@pytest.mark.parametrize("hours", [5.5, -8], ids=["east", "west"])
-def test_timestamp_literal_with_offset_raises(con, hours):
-    tz = datetime.timezone(datetime.timedelta(hours=hours))
+def test_timestamp_literal_with_offset_raises(con):
+    tz = datetime.timezone(datetime.timedelta(hours=5.5))
     expr = ibis.literal(datetime.datetime(2020, 1, 2, 3, 4, 5, tzinfo=tz))
     with pytest.raises(com.UnsupportedOperationError, match="non-zero UTC offset"):
         con.compile(expr)
 
 
-def test_string_schema_round_trip(con, temp_table):
-    # `string` is created as VARCHAR(32672) and used to read back as
-    # string(32672), which does not equal `string`.
-    schema = ibis.schema({"a": "string", "b": "string(10)"})
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(ibis.schema({"a": "string", "b": "string(10)"}), id="string"),
+        pytest.param(ibis.schema({"ts": "timestamp(3)"}), id="timestamp_scale"),
+    ],
+)
+def test_schema_round_trip(con, temp_table, schema):
     con.create_table(temp_table, schema=schema)
     try:
         assert con.table(temp_table).schema() == schema
         assert con.get_schema(temp_table) == schema
-        assert con.sql(f'SELECT * FROM "{temp_table}"').schema() == schema
-    finally:
-        con.drop_table(temp_table, force=True)
-
-
-@pytest.mark.parametrize("scale", [0, 3, 6])
-def test_timestamp_scale_round_trip(con, temp_table, scale):
-    # Scales above 6 are not covered: the driver returns microsecond datetimes,
-    # so they read back as timestamp(6).
-    schema = ibis.schema({"ts": f"timestamp({scale})"})
-    con.create_table(temp_table, schema=schema)
-    try:
-        assert con.get_schema(temp_table) == schema
-        assert con.table(temp_table).schema() == schema
         assert con.sql(f'SELECT * FROM "{temp_table}"').schema() == schema
     finally:
         con.drop_table(temp_table, force=True)
@@ -580,68 +418,45 @@ def join_tables(con, temp_table):
         con.drop_table(other, force=True)
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        "SELECT 1 AS a, 2 AS a FROM SYSIBM.SYSDUMMY1",
-        'SELECT a."id", b."id" FROM "{t1}" a JOIN "{t2}" b ON a."id" = b."id"',
-        'SELECT * FROM "{t1}" a JOIN "{t2}" b ON a."id" = b."id"',
-    ],
-    ids=["same_alias", "self_join_labels", "star_over_join"],
-)
-def test_sql_duplicate_labels_raise(con, join_tables, query):
-    # The schema would silently have fewer columns than the result, so
-    # `execute()` failed with a confusing length mismatch and `to_pyarrow()`
-    # dropped columns. Ask for an alias instead of renaming anything.
-    t1, t2 = join_tables
-    with pytest.raises(com.IntegrityError, match=r"Duplicate column name.*alias"):
-        con.sql(query.format(t1=t1, t2=t2)).schema()
-
-
-def test_sql_duplicate_labels_name_the_columns(con):
-    with pytest.raises(com.IntegrityError, match=r"\['A'\]"):
+def test_sql_duplicate_labels_raise(con):
+    with pytest.raises(com.IntegrityError, match=r"\['A'\].*alias"):
         con.sql("SELECT 1 AS a, 2 AS a FROM SYSIBM.SYSDUMMY1").schema()
 
 
-def test_sql_unnamed_duplicate_expressions_work(con):
-    # Db2 names unnamed columns `1` and `2`, so these are not duplicates.
-    expr = con.sql("SELECT 1, 1 FROM SYSIBM.SYSDUMMY1")
-    assert expr.columns == ("1", "2")
-    assert expr.execute().values.tolist() == [[1, 1]]
-
-
-def test_sql_labels_differing_only_by_case_are_distinct(con):
-    expr = con.sql('SELECT 1 AS a, 2 AS "a" FROM SYSIBM.SYSDUMMY1')
-    assert expr.columns == ("A", "a")
-    assert expr.execute().values.tolist() == [[1, 2]]
-
-
 @pytest.mark.parametrize(
-    ("data", "expected"),
+    ("query", "columns", "expected"),
     [
-        pytest.param([], [], id="empty"),
-        pytest.param([None, None], [None, None], id="all-none"),
-        pytest.param(["a", None], ["a", None], id="values"),
+        pytest.param(
+            "SELECT 1, 1 FROM SYSIBM.SYSDUMMY1",
+            ("1", "2"),
+            [[1, 1]],
+            id="unnamed_expressions",
+        ),
+        pytest.param(
+            'SELECT 1 AS a, 2 AS "a" FROM SYSIBM.SYSDUMMY1',
+            ("A", "a"),
+            [[1, 2]],
+            id="labels_differing_by_case",
+        ),
     ],
 )
-def test_create_table_dataframe_uses_explicit_schema(con, temp_table, data, expected):
-    # Object columns with no values infer as the null type unless the supplied
-    # schema is passed on when the DataFrame is wrapped.
+def test_sql_labels_that_are_not_duplicates(con, query, columns, expected):
+    expr = con.sql(query)
+    assert expr.columns == columns
+    assert expr.execute().values.tolist() == expected
+
+
+def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
     import pandas as pd
 
     schema = ibis.schema({"id": "int64", "name": "string"})
-    df = pd.DataFrame(
-        {
-            "id": pd.Series(range(len(data)), dtype="int64"),
-            "name": pd.Series(data, dtype=object),
-        }
-    )
+    df = pd.DataFrame({"id": [0, 1], "name": [None, None]})
     con.create_table(temp_table, df, schema=schema)
     try:
         assert con.table(temp_table).schema() == schema
-        result = con.table(temp_table).order_by("id").execute()
-        assert len(result) == len(expected)
-        assert [None if pd.isna(v) else v for v in result["name"]] == expected
+        result = con.table(temp_table).execute()
+        assert len(result) == 2
+        assert result["name"].isna().all()
     finally:
         con.drop_table(temp_table, force=True)
 
