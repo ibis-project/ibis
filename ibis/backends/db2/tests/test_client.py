@@ -29,12 +29,6 @@ def test_connect_url():
     assert result == 1
 
 
-def test_current_database(con):
-    db = con.current_database
-    assert isinstance(db, str)
-    assert len(db) > 0
-
-
 def test_current_database_is_not_padded(con):
     schema = f"S{uuid.uuid4().hex.upper()}"[:7]
 
