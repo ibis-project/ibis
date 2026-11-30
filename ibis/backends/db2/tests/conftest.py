@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import ibis
-from ibis.backends.conftest import TEST_TABLES
 from ibis.backends.tests.base import ServiceBackendTest
 
 if TYPE_CHECKING:
@@ -71,32 +70,12 @@ class TestConf(ServiceBackendTest):
 
     @property
     def test_files(self) -> Iterable[Path]:
-        # Db2 data loading is done entirely in Python (_load_data).
-        # There are no files to docker-cp into the container.
-        return iter([])
+        return self.data_dir.joinpath("csv").glob("*.csv")
 
     def _load_data(self, **_: Any) -> None:
-        # The USER TEMPORARY tablespaces come from docker/db2/tablespaces.sh.
-        import pyarrow.csv as pcsv
-
-        # ibm_db_dbi does not support multi-statement batches, so run the DDL
-        # one statement at a time and commit after each.
         for stmt in self.ddl_script:
             with self.connection._safe_raw_sql(stmt):
                 pass
-            self.connection.con.commit()
-
-        for table, schema in TEST_TABLES.items():
-            csv_path = self.data_dir / "csv" / f"{table}.csv"
-            if not csv_path.exists():
-                continue
-            arrow_table = pcsv.read_csv(
-                csv_path,
-                convert_options=pcsv.ConvertOptions(
-                    column_types=schema.to_pyarrow(), strings_can_be_null=True
-                ),
-            )
-            self.connection.insert(table, arrow_table)
 
     @staticmethod
     def connect(*, tmpdir, worker_id, **kw):  # noqa: ARG004

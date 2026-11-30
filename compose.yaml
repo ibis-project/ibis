@@ -418,6 +418,7 @@ services:
       - db2
     volumes:
       - db2:/database
+      - db2_data:/data
       - $PWD/docker/db2:/var/custom:ro
 
   exasol:
@@ -712,6 +713,7 @@ volumes:
   mysql:
   oracle:
   db2:
+  db2_data:
   postgres:
   singlestoredb:
   exasol:

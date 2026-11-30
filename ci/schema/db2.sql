@@ -13,6 +13,8 @@ CREATE TABLE "diamonds" (
     "z" DOUBLE
 );
 
+CALL SYSPROC.ADMIN_CMD('IMPORT FROM /data/diamonds.csv OF DEL SKIPCOUNT 1 INSERT INTO "diamonds"');
+
 DROP TABLE IF EXISTS "astronauts";
 
 CREATE TABLE "astronauts" (
@@ -42,6 +44,8 @@ CREATE TABLE "astronauts" (
     "total_eva_hrs" DOUBLE
 );
 
+CALL SYSPROC.ADMIN_CMD('IMPORT FROM /data/astronauts.csv OF DEL MODIFIED BY delprioritychar SKIPCOUNT 1 INSERT INTO "astronauts"');
+
 DROP TABLE IF EXISTS "batting";
 
 CREATE TABLE "batting" (
@@ -69,6 +73,8 @@ CREATE TABLE "batting" (
     "GIDP" BIGINT
 );
 
+CALL SYSPROC.ADMIN_CMD('IMPORT FROM /data/batting.csv OF DEL SKIPCOUNT 1 INSERT INTO "batting"');
+
 DROP TABLE IF EXISTS "awards_players";
 
 CREATE TABLE "awards_players" (
@@ -79,6 +85,8 @@ CREATE TABLE "awards_players" (
     "tie" VARCHAR(7),
     "notes" VARCHAR(255)
 );
+
+CALL SYSPROC.ADMIN_CMD('IMPORT FROM /data/awards_players.csv OF DEL SKIPCOUNT 1 INSERT INTO "awards_players"');
 
 DROP TABLE IF EXISTS "functional_alltypes";
 
@@ -97,6 +105,8 @@ CREATE TABLE "functional_alltypes" (
     "year" INTEGER,
     "month" INTEGER
 );
+
+CALL SYSPROC.ADMIN_CMD('IMPORT FROM /data/functional_alltypes.csv OF DEL SKIPCOUNT 1 INSERT INTO "functional_alltypes"');
 
 DROP TABLE IF EXISTS "win";
 
