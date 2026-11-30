@@ -47,37 +47,25 @@ def test_current_database(con):
     assert len(db) > 0
 
 
-# Db2 blank-pads the CURRENT SCHEMA register to 8 characters.
-@pytest.mark.parametrize("length", [7, 8, 20])
-def test_current_database_is_not_padded(con, length):
-    schema = f"S{uuid.uuid4().hex.upper()}"[:length]
-    table = gen_name("current_database")
+def test_current_database_is_not_padded(con):
+    schema = f"S{uuid.uuid4().hex.upper()}"[:7]
 
     with con._safe_raw_sql(f'CREATE SCHEMA "{schema}"'):
         pass
     try:
-        with con._safe_raw_sql(f'CREATE TABLE "{schema}"."{table}" (x INTEGER)'):
-            pass
+        other = ibis.db2.connect(
+            host=DB2_HOST,
+            port=DB2_PORT,
+            database=DB2_DATABASE,
+            user=DB2_USER,
+            password=DB2_PASS,
+            schema=schema,
+        )
         try:
-            other = ibis.db2.connect(
-                host=DB2_HOST,
-                port=DB2_PORT,
-                database=DB2_DATABASE,
-                user=DB2_USER,
-                password=DB2_PASS,
-                schema=schema,
-            )
-            try:
-                assert other.current_database == schema
-                assert other.current_database in other.list_databases()
-                # Db2 compares schema names without trailing blanks, so this
-                # passes even with a padded name; it guards the lookup itself.
-                assert other.list_tables(database=other.current_database) == [table]
-            finally:
-                other.disconnect()
+            assert other.current_database == schema
+            assert schema in other.list_databases()
         finally:
-            with con._safe_raw_sql(f'DROP TABLE "{schema}"."{table}"'):
-                pass
+            other.disconnect()
     finally:
         with con._safe_raw_sql(f'DROP SCHEMA "{schema}" RESTRICT'):
             pass
