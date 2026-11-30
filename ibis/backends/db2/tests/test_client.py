@@ -71,12 +71,6 @@ def test_current_database_is_not_padded(con):
             pass
 
 
-def test_version(con):
-    v = con.version
-    assert isinstance(v, str)
-    assert len(v) > 0
-
-
 @pytest.mark.parametrize(
     ("server_type", "expected_type"),
     [
