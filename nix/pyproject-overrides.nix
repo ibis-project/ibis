@@ -129,16 +129,16 @@ in
     buildInputs = attrs.buildInputs or [ ] ++ [ pkgs.unixODBC ];
   });
 
-  # ibm_db bundles libdb2.so which dynamically links libcrypt and libpam —
-  # both are absent from the Nix sandbox by default.
+  # System libraries that the libraries bundled with ibm_db link against.
   ibm-db = prev.ibm-db.overrideAttrs (attrs: {
     buildInputs =
       attrs.buildInputs or [ ]
       ++ lib.optionals stdenv.isLinux [
         pkgs.libxcrypt-legacy # provides libcrypt.so.1
         pkgs.pam # provides libpam.so.0
+        pkgs.stdenv.cc.cc.lib # provides libstdc++.so.6 and libgcc_s.so.1
+        pkgs.zlib # provides libz.so.1
       ];
-    autoPatchelfIgnoreMissingDeps = true;
   });
 
   pyspark = prev.pyspark.overrideAttrs (
