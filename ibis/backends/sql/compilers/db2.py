@@ -358,6 +358,16 @@ class Db2Compiler(SQLGlotCompiler):
             arg = self.if_(where, arg, NULL)
         return sge.Min(this=arg)
 
+    def visit_Min(self, op, *, arg, where):
+        if op.arg.dtype.is_boolean():
+            return self.visit_All(op, arg=arg, where=where)
+        return super().visit_Min(op, arg=arg, where=where)
+
+    def visit_Max(self, op, *, arg, where):
+        if op.arg.dtype.is_boolean():
+            return self.visit_Any(op, arg=arg, where=where)
+        return super().visit_Max(op, arg=arg, where=where)
+
     def visit_Mean(self, op, *, arg, where):
         dtype = op.arg.dtype
         if dtype.is_boolean():

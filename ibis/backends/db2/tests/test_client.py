@@ -587,3 +587,12 @@ def test_insert_overwrite_keeps_values(con, temp_table, temp_table2):
     con.insert(temp_table2, expr, overwrite=True)
     result = con.table(temp_table2).execute().iloc[0].tolist()
     assert result == [6, 2.0, "äbc", "bc", pd.Timestamp(2024, 1, 3, 3, 4, 5)]
+
+
+def test_boolean_reductions(con):
+    t = con.table("functional_alltypes")
+    b = t.bool_col.cast("boolean")
+    expr = t.aggregate(
+        mn=b.min(), mx=b.max(), mn_where=b.min(where=b), mx_where=b.max(where=~b)
+    )
+    assert expr.execute().iloc[0].tolist() == [False, True, True, False]
