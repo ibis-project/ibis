@@ -18,7 +18,6 @@ from ibis.backends.db2.tests.conftest import (
     DB2_PORT,
     DB2_USER,
 )
-from ibis.util import gen_name
 
 
 def test_current_database_is_not_padded(con):
@@ -64,46 +63,20 @@ def test_current_database_is_not_padded(con):
 def test_get_schema_types(con, server_type, expected_type, temp_table):
     with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" (x {server_type})'):
         pass
-    con.con.commit()
-
-    try:
-        schema = con.get_schema(temp_table)
-        # DB2 uppercases unquoted column names in SYSCAT.COLUMNS ("x" -> "X")
-        key = "x" if "x" in schema else "X"
-        assert isinstance(schema[key], type(expected_type))
-    finally:
-        con.drop_table(temp_table, force=True)
+    assert isinstance(con.get_schema(temp_table)["X"], type(expected_type))
 
 
-def test_execute_keeps_decimal_exact(con):
-    import pandas as pd
-
+def test_execute_keeps_decimal_exact(con, temp_table):
     values = [
         decimal.Decimal("123456789012345678.99"),
         decimal.Decimal("-0.01"),
         None,
     ]
-    name = gen_name("db2_test")
-    con.create_table(name, schema={"d": "decimal(20, 2)"})
-    try:
-        con.insert(name, pd.DataFrame({"d": values}))
-        result = con.table(name).execute()["d"]
-        assert sorted(result.dropna()) == sorted(v for v in values if v is not None)
-        assert result.isna().sum() == 1
-    finally:
-        con.drop_table(name, force=True)
-
-
-def test_connect_rejects_semicolon_in_password():
-    kwargs = {
-        "database": DB2_DATABASE,
-        "host": DB2_HOST,
-        "port": DB2_PORT,
-        "user": DB2_USER,
-        "password": "secret;junk",
-    }
-    with pytest.raises(ValueError, match="PWD"):
-        ibis.db2.connect(**kwargs)
+    con.create_table(temp_table, schema={"d": "decimal(20, 2)"})
+    con.insert(temp_table, pd.DataFrame({"d": values}))
+    result = con.table(temp_table).execute()["d"]
+    assert sorted(result.dropna()) == sorted(v for v in values if v is not None)
+    assert result.isna().sum() == 1
 
 
 @pytest.fixture
@@ -126,9 +99,10 @@ def connect_dsn(monkeypatch):
     [
         ({"HostName": "h2"}, "HostName= duplicates"),
         ({"connecttimeout": 5, "ConnectTimeout": 6}, "ConnectTimeout= duplicates"),
+        ({"password": "secret;junk"}, "PWD"),
     ],
 )
-def test_connect_rejects_duplicate_keys(connect_dsn, kwargs, match):
+def test_connect_rejects_bad_options(connect_dsn, kwargs, match):
     with pytest.raises(ValueError, match=match):
         ibis.db2.connect(database="d", host="h1", **kwargs)
     assert not connect_dsn
@@ -464,12 +438,9 @@ def test_schema_round_trip(con, temp_table, schema, ddl):
     else:
         with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" {ddl}'):
             pass
-    try:
-        assert con.table(temp_table).schema() == schema
-        assert con.get_schema(temp_table) == schema
-        assert con.sql(f'SELECT * FROM "{temp_table}"').schema() == schema
-    finally:
-        con.drop_table(temp_table, force=True)
+    assert con.table(temp_table).schema() == schema
+    assert con.get_schema(temp_table) == schema
+    assert con.sql(f'SELECT * FROM "{temp_table}"').schema() == schema
 
 
 def test_sql_duplicate_labels_raise(con):
@@ -522,27 +493,19 @@ def test_list_tables_database_argument(con, temp_table):
 def test_get_schema_clamps_timestamp_scale_at_nine(con, temp_table, digits):
     with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" (x TIMESTAMP({digits}))'):
         pass
-    try:
-        expected = ibis.schema({"X": "timestamp(9)"})
-        assert con.get_schema(temp_table) == expected
-        assert con.table(temp_table).schema() == expected
-    finally:
-        con.drop_table(temp_table, force=True)
+    expected = ibis.schema({"X": "timestamp(9)"})
+    assert con.get_schema(temp_table) == expected
+    assert con.table(temp_table).schema() == expected
 
 
 def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
-    import pandas as pd
-
     schema = ibis.schema({"id": "int64", "name": "string"})
     df = pd.DataFrame({"id": [0, 1], "name": [None, None]})
     con.create_table(temp_table, df, schema=schema)
-    try:
-        assert con.table(temp_table).schema() == schema
-        result = con.table(temp_table).execute()
-        assert len(result) == 2
-        assert result["name"].isna().all()
-    finally:
-        con.drop_table(temp_table, force=True)
+    assert con.table(temp_table).schema() == schema
+    result = con.table(temp_table).execute()
+    assert len(result) == 2
+    assert result["name"].isna().all()
 
 
 @pytest.mark.parametrize(
