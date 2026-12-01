@@ -1665,12 +1665,14 @@ def test_bitwise_shift(backend, alltypes, df, op, left_fn, right_fn):
             lshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
             rshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -1679,7 +1681,6 @@ def test_bitwise_shift(backend, alltypes, df, op, left_fn, right_fn):
     ("left", "right"),
     [param(4, L(2), id="int_col"), param(L(4), 2, id="col_int")],
 )
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError, strict=False)
 @pytest.mark.never(
     ["materialize"],
     raises=AssertionError,

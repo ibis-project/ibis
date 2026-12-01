@@ -134,17 +134,21 @@ def test_connect_rejects_duplicate_keys(connect_dsn, kwargs, match):
     assert not connect_dsn
 
 
-def test_connect_host_and_driver_options_are_passed_on(connect_dsn):
+@pytest.mark.parametrize(
+    "connect",
+    [
+        pytest.param(
+            lambda: ibis.db2.connect(database="d", host="h1", connecttimeout=5),
+            id="kwargs",
+        ),
+        pytest.param(
+            lambda: ibis.connect("db2://u:p@h1:50000/d?connecttimeout=5"), id="url"
+        ),
+    ],
+)
+def test_connect_host_and_driver_options_are_passed_on(connect_dsn, connect):
     with pytest.raises(RuntimeError, match="no connection attempted"):
-        ibis.db2.connect(database="d", host="h1", connecttimeout=5)
-    (dsn,) = connect_dsn
-    assert "HOSTNAME=h1" in dsn
-    assert "CONNECTTIMEOUT=5" in dsn
-
-
-def test_connect_url_host_and_driver_options_are_passed_on(connect_dsn):
-    with pytest.raises(RuntimeError, match="no connection attempted"):
-        ibis.connect("db2://u:p@h1:50000/d?connecttimeout=5")
+        connect()
     (dsn,) = connect_dsn
     assert "HOSTNAME=h1" in dsn
     assert "CONNECTTIMEOUT=5" in dsn
@@ -443,32 +447,29 @@ def test_timestamp_literal_with_offset_raises(con):
 
 
 @pytest.mark.parametrize(
-    "schema",
+    ("schema", "ddl"),
     [
-        pytest.param(ibis.schema({"a": "string", "b": "string(10)"}), id="string"),
-        pytest.param(ibis.schema({"ts": "timestamp(3)"}), id="timestamp_scale"),
+        pytest.param(
+            ibis.schema({"a": "string", "b": "string(10)"}), None, id="string"
+        ),
+        pytest.param(ibis.schema({"ts": "timestamp(3)"}), None, id="timestamp_scale"),
+        pytest.param(
+            ibis.schema({"a": "string", "b": "binary"}),
+            '("a" VARCHAR(32672), "b" VARCHAR(32672) FOR BIT DATA)',
+            id="for_bit_data",
+        ),
     ],
 )
-def test_schema_round_trip(con, temp_table, schema):
-    con.create_table(temp_table, schema=schema)
+def test_schema_round_trip(con, temp_table, schema, ddl):
+    if ddl is None:
+        con.create_table(temp_table, schema=schema)
+    else:
+        with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" {ddl}'):
+            pass
     try:
         assert con.table(temp_table).schema() == schema
         assert con.get_schema(temp_table) == schema
         assert con.sql(f'SELECT * FROM "{temp_table}"').schema() == schema
-    finally:
-        con.drop_table(temp_table, force=True)
-
-
-def test_sql_schema_matches_get_schema(con, temp_table):
-    with con._safe_raw_sql(
-        f'CREATE TABLE "{temp_table}" ("a" VARCHAR(32672),'
-        ' "b" VARCHAR(32672) FOR BIT DATA)'
-    ):
-        pass
-    try:
-        schema = con.sql(f'SELECT * FROM "{temp_table}"').schema()
-        assert schema == con.get_schema(temp_table)
-        assert schema["b"] == dt.binary
     finally:
         con.drop_table(temp_table, force=True)
 
