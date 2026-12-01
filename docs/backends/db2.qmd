@@ -12,6 +12,8 @@ Install Ibis and dependencies for the Db2 backend:
 pip install 'ibis-framework[db2]'
 ```
 
+`ibm_db` has no wheel for Linux on ARM (aarch64), so the `db2` extra skips it there and the Db2 backend can't be used on that platform.
+
 And connect:
 
 ```{.python}

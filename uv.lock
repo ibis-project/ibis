@@ -2556,7 +2556,7 @@ datafusion = [
     { name = "rich" },
 ]
 db2 = [
-    { name = "ibm-db" },
+    { name = "ibm-db", marker = "platform_machine != 'aarch64'" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pandas" },
@@ -2821,7 +2821,7 @@ requires-dist = [
     { name = "google-cloud-bigquery", marker = "extra == 'bigquery'", specifier = ">=3" },
     { name = "google-cloud-bigquery-storage", marker = "extra == 'bigquery'", specifier = ">=2" },
     { name = "graphviz", marker = "extra == 'visualization'", specifier = ">=0.16" },
-    { name = "ibm-db", marker = "extra == 'db2'", specifier = ">=3.0.0" },
+    { name = "ibm-db", marker = "platform_machine != 'aarch64' and extra == 'db2'", specifier = ">=3.0.0" },
     { name = "impyla", marker = "extra == 'impala'", specifier = ">=0.17" },
     { name = "numpy", marker = "extra == 'athena'", specifier = ">=1.23.2,<3" },
     { name = "numpy", marker = "extra == 'bigquery'", specifier = ">=1.23.2,<3" },
