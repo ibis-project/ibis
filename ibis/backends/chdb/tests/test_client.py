@@ -144,8 +144,6 @@ def test_get_schema_rejects_catalog(mem):
 
 
 def test_current_database(chdb_path):
-    # chDB can't reuse ClickHouse's current_database (it reads clickhouse_connect
-    # result_rows); assert the value directly so a regression can't slip through.
     con = ibis.chdb.connect(chdb_path)
     try:
         assert con.current_database == "default"
@@ -172,9 +170,6 @@ def test_old_chdb_core_raises_actionable_error(
 
 
 def test_missing_chdb_raises_actionable_error(monkeypatch):
-    # chdb is intentionally absent from the extra; a missing engine must point
-    # the user at `pip install 'chdb>=4.5.0'`, not raise a bare
-    # ModuleNotFoundError.
     monkeypatch.setitem(sys.modules, "chdb", None)
     with pytest.raises(ImportError, match=r"pip install 'chdb>=4\.5\.0'"):
         ibis.chdb.connect()

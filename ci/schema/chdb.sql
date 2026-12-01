@@ -1,6 +1,3 @@
--- The parquet-backed fixtures (diamonds, batting, awards_players,
--- functional_alltypes, astronauts) are loaded from the local filesystem by the
--- chdb TestConf._load_data. Only the literal-valued tables live here.
 CREATE OR REPLACE TABLE ibis_testing.tzone (
     ts Nullable(DateTime),
     key Nullable(String),

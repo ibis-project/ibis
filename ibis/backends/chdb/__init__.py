@@ -41,9 +41,6 @@ if TYPE_CHECKING:
 
 
 def _import_chdb():
-    # chdb is intentionally not in the ``ibis-framework[chdb]`` extra (it pins
-    # pyarrow>=13, which is incompatible with the flink extra), so it may be
-    # absent even after installing the extra. Fail with an actionable message.
     try:
         import chdb
     except ImportError as e:

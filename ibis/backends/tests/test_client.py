@@ -2072,9 +2072,14 @@ def test_insert_into_table_missing_columns(con, temp_table):
 
 @pytest.mark.notyet(["druid"], raises=AssertionError, reason="can't drop tables")
 @pytest.mark.notyet(
-    ["clickhouse", "chdb"],
+    ["clickhouse"],
     raises=AssertionError,
     reason="memtables are assembled every time",
+)
+@pytest.mark.notyet(
+    ["chdb"],
+    raises=AssertionError,
+    reason="memtables are registered as Python objects, not as tables",
 )
 @pytest.mark.notyet(
     ["bigquery"], raises=AssertionError, reason="test is flaky", strict=False

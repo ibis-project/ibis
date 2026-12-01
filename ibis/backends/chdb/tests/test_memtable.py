@@ -32,8 +32,6 @@ def test_create_view_over_memtable_raises(mem):
 
 
 def test_memtable_cleaned_up_after_finalize(mem):
-    # chdb is notyet on the shared test_memtable_cleanup, so this is the only
-    # coverage that finalizers unregister the injected name
     t = ibis.memtable({"x": [1, 2, 3]})
     name = t.op().name
     mem.execute(t.count())
