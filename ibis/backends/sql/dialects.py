@@ -146,8 +146,6 @@ class Db2(Postgres):
             sge.GroupConcat: lambda self, e: self.func(
                 "LISTAGG", e.this, e.args.get("separator") or sge.Literal.string(",")
             ),
-            # Db2's STDDEV is the population form
-            sge.Stddev: rename_func("STDDEV_SAMP"),
             # sqlglot renders these as DAY_OF_WEEK, DAY_OF_YEAR and
             # DAY_OF_MONTH, which Db2 does not have (SQL0440N)
             sge.DayOfWeek: lambda self, e: self.func("DAYOFWEEK", e.this),
@@ -244,9 +242,6 @@ class Db2(Postgres):
             ),
             "LISTAGG": sge.GroupConcat.from_arg_list,
             "DAYS_BETWEEN": sge.DateDiff.from_arg_list,
-            "REGEXP_LIKE": lambda args: sge.RegexpLike(
-                this=args[0], expression=args[1]
-            ),
         }
 
 
