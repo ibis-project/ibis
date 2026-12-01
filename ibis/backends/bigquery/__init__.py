@@ -1288,7 +1288,7 @@ class Backend(
         name: str,
         /,
         *,
-        database: tuple[str | str] | str | None = None,
+        database: tuple[str, str] | str | None = None,
         force: bool = False,
     ) -> None:
         table_loc = self._to_sqlglot_table(database)
