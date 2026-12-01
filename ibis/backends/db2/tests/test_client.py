@@ -4,7 +4,9 @@ import datetime
 import decimal
 import uuid
 
+import pandas as pd
 import pytest
+import sqlglot as sg
 
 import ibis
 import ibis.common.exceptions as com
@@ -544,3 +546,36 @@ def test_ratio_window_functions_return_every_row(con, func, expected):
     assert result["r"].tolist() == pytest.approx(
         [expected(k, n) for k in range(1, n + 1)]
     )
+
+
+_T = ibis.table({"a": "int64", "b": "int64", "x": "float64", "s": "string"})
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        pytest.param(_T.a ^ _T.b, id="xor"),
+        pytest.param(_T.x.log10(), id="log10"),
+        pytest.param(ibis.uuid(), id="uuid"),
+        pytest.param(_T.s.strip(), id="strip"),
+        pytest.param(_T.s.length(), id="length"),
+        pytest.param(_T.s.substr(1), id="substr_start"),
+        pytest.param(_T.s.capitalize(), id="capitalize"),
+    ],
+)
+def test_compiled_sql_round_trips(con, expr):
+    sql = con.compile(expr.name("v").as_table())
+    assert sg.parse_one(sql, read="db2").sql(dialect="db2") == sql
+
+
+def test_insert_overwrite_keeps_values(con, temp_table, temp_table2):
+    t = con.create_table(
+        temp_table, pd.DataFrame({"a": [5], "b": [3], "x": [100.0], "s": [" äbc"]})
+    )
+    expr = t.select(
+        xor=t.a ^ t.b, log10=t.x.log10(), strip=t.s.strip(), substr=t.s.substr(2)
+    )
+    con.create_table(temp_table2, expr.limit(0))
+    con.insert(temp_table2, expr, overwrite=True)
+    result = con.table(temp_table2).execute().iloc[0].tolist()
+    assert result == [6, 2.0, "äbc", "bc"]

@@ -280,8 +280,8 @@ class Db2Compiler(SQLGlotCompiler):
             start >= 1, start, start + self.f.anon.character_length(arg, units)
         )
         if length is None:
-            return self.f.anon.substring(arg, start, units)
-        return self.f.anon.substring(arg, start, length, units)
+            return self.f.substring(arg, start)
+        return self.f.substring(arg, start, length)
 
     def visit_StrRight(self, op, *, arg, nchars):
         # RIGHT pads with blanks when nchars exceeds the string length.
@@ -392,11 +392,11 @@ class Db2Compiler(SQLGlotCompiler):
     def visit_Capitalize(self, op, *, arg):
         # The default lowering emits SUBSTR(s, 2, LENGTH(s)). Db2 pads that
         # result with blanks on VARCHAR columns, raises SQL0138N on literals,
-        # and counts bytes rather than characters. SUBSTRING with CODEUNITS32
-        # counts characters, and omitting the length returns the rest.
+        # and counts bytes rather than characters. SUBSTRING counts characters,
+        # and omitting the length returns the rest.
         units = self._char_units()
-        first = self.f.anon.substring(arg, 1, 1, units)
-        rest = self.f.anon.substring(arg, 2, units)
+        first = self.f.substring(arg, 1, 1)
+        rest = self.f.substring(arg, 2)
         return self.if_(
             self.f.anon.character_length(arg, units) < 2,
             self.f.upper(arg),

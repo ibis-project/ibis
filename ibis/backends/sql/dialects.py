@@ -189,13 +189,28 @@ class Db2(Postgres):
         }
 
     class Parser(Postgres.Parser):
+        # `^` is XOR in Db2; sqlglot would parse it as POWER
+        EXPONENT = {}
+
         FUNCTIONS = {
             **Postgres.Parser.FUNCTIONS,
-            # sqlglot sends these as SUBSTRING or POSITION, which count
-            # characters where Db2's SUBSTR, LOCATE and INSTR count bytes
-            "INSTR": lambda args: sge.Anonymous(this="INSTR", expressions=args),
-            "LOCATE": lambda args: sge.Anonymous(this="LOCATE", expressions=args),
-            "SUBSTR": lambda args: sge.Anonymous(this="SUBSTR", expressions=args),
+            # sqlglot rewrites these into functions that Db2 doesn't have or
+            # that give different results there
+            **{
+                name: (
+                    lambda args, name=name: sge.Anonymous(this=name, expressions=args)
+                )
+                for name in (
+                    "CHARACTER_LENGTH",
+                    "GENERATE_UUID",
+                    "INSTR",
+                    "LOCATE",
+                    "LOG10",
+                    "LTRIM",
+                    "RTRIM",
+                    "SUBSTR",
+                )
+            },
         }
 
 
