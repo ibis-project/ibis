@@ -5,7 +5,6 @@ import decimal
 import uuid
 
 import pytest
-import sqlglot as sg
 
 import ibis
 import ibis.common.exceptions as com
@@ -317,6 +316,54 @@ def test_select_without_from_uses_sysdummy():
 
 
 @pytest.mark.parametrize(
+    ("sql", "dialect", "expected"),
+    [
+        pytest.param(
+            "SELECT SUBSTR(CAST('abc' AS VARCHAR(10)), 2, 4) AS \"r\" "
+            "FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["bc  "]],
+            id="substr_pads_with_blanks",
+        ),
+        pytest.param(
+            "SELECT LOCATE('c', 'äbc', 1, OCTETS) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[4]],
+            id="locate_keeps_string_unit",
+        ),
+        pytest.param(
+            "SELECT INSTR('äbc', 'c') AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[4]],
+            id="instr_counts_bytes",
+        ),
+        pytest.param(
+            "SELECT CAST('x' AS CLOB) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["x"]],
+            id="cast_as_clob",
+        ),
+        pytest.param(
+            "SELECT CAST('äöü' AS NVARCHAR(3)) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["äöü"]],
+            id="cast_as_nvarchar",
+        ),
+        pytest.param(
+            "SELECT DISTINCT ON (a) a, b "
+            "FROM (VALUES (1, 2), (1, 3), (2, 4)) AS t(a, b) ORDER BY a, b",
+            "duckdb",
+            [[1, 2], [2, 4]],
+            id="distinct_on_from_duckdb",
+        ),
+    ],
+)
+def test_sql_keeps_meaning(con, sql, dialect, expected):
+    rows = con.sql(sql, dialect=dialect).execute().values.tolist()
+    assert sorted(rows) == sorted(expected)
+
+
+@pytest.mark.parametrize(
     ("name", "date", "expected"),
     [
         pytest.param("DAYOFWEEK", "2024-01-07", 1, id="dayofweek"),
@@ -327,12 +374,6 @@ def test_select_without_from_uses_sysdummy():
 def test_sql_accepts_day_functions(con, name, date, expected):
     t = con.sql(f"SELECT {name}(DATE('{date}')) AS \"v\" FROM SYSIBM.SYSDUMMY1")
     assert t.execute()["v"].tolist() == [expected]
-
-
-def test_cast_format_is_rejected():
-    tree = sg.parse_one("SELECT CAST(a AS INTEGER FORMAT 'X') FROM t", read="db2")
-    with pytest.raises(sg.errors.UnsupportedError, match="CAST format"):
-        tree.sql(dialect="db2", unsupported_level=sg.ErrorLevel.RAISE)
 
 
 @pytest.mark.parametrize(

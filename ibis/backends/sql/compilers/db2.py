@@ -424,7 +424,7 @@ class Db2Compiler(SQLGlotCompiler):
         terms = [
             self.if_(a.is_(NULL), sge.convert(""), self.f.concat(sep, a)) for a in arg
         ]
-        return self.f.substr(self.f.concat(*terms), self.f.length(sep) + 1)
+        return self.f.anon.substr(self.f.concat(*terms), self.f.length(sep) + 1)
 
     def visit_NonNullLiteral(self, op, *, value, dtype):
         if dtype.is_array() or dtype.is_struct() or dtype.is_map():

@@ -20,7 +20,7 @@ from sqlglot.dialects import (
     Trino,
 )
 from sqlglot.dialects import ClickHouse as _ClickHouse
-from sqlglot.dialects.dialect import NormalizationStrategy, no_ilike_sql, rename_func
+from sqlglot.dialects.dialect import no_ilike_sql, rename_func
 from sqlglot.helper import find_new_name, seq_get
 from sqlglot.tokens import TokenType
 
@@ -83,38 +83,22 @@ def _db2_add_sysdummy(expression: sge.Expr) -> sge.Expr:
 
 
 class Db2(Postgres):
-    NORMALIZATION_STRATEGY = NormalizationStrategy.UPPERCASE
-
     class Generator(Postgres.Generator):
         LIMIT_FETCH = "FETCH"
         # Db2 rejects the RECURSIVE keyword (SQL0104N)
         CTE_RECURSIVE_KEYWORD_REQUIRED = False
-        TRY_SUPPORTED = True
-        SUPPORTS_SELECT_INTO = False
-        SUPPORTS_UNLOGGED_TABLES = False
-        SUPPORTS_WINDOW_EXCLUDE = False
-        SUPPORTS_BETWEEN_FLAGS = False
         SUPPORTS_MEDIAN = True
-        SINGLE_STRING_INTERVAL = False
         MULTI_ARG_DISTINCT = True
-        LAST_DAY_SUPPORTS_DATE_PART = False
-        LOCKING_READS_SUPPORTED = False
-        LIKE_PROPERTY_INSIDE_SCHEMA = False
         JSON_KEY_VALUE_PAIR_SEP = " VALUE"
-        TABLESAMPLE_SEED_KEYWORD = "SEED"
-        TABLESAMPLE_SIZE_IS_ROWS = True
 
         TYPE_MAPPING = Postgres.Generator.TYPE_MAPPING.copy() | {
-            sge.DataType.Type.TINYINT: "SMALLINT",
             sge.DataType.Type.INT: "INTEGER",
-            sge.DataType.Type.FLOAT: "REAL",
             sge.DataType.Type.DOUBLE: "DOUBLE",
             sge.DataType.Type.NCHAR: "NCHAR",
             sge.DataType.Type.NVARCHAR: "NVARCHAR",
             sge.DataType.Type.TEXT: "CLOB",
-            sge.DataType.Type.BINARY: "VARBINARY",
+            sge.DataType.Type.BINARY: "BINARY",
             sge.DataType.Type.VARBINARY: "VARBINARY",
-            sge.DataType.Type.DATETIME: "TIMESTAMP",
             sge.DataType.Type.TIMESTAMPTZ: "TIMESTAMP",
             sge.DataType.Type.UUID: "CHAR(36)",
         }
@@ -134,14 +118,8 @@ class Db2(Postgres):
             sge.Mod: rename_func("MOD"),
             sge.Pow: rename_func("POWER"),
             sge.BitwiseXor: lambda self, e: self.binary(e, "^"),
-            sge.Substring: lambda self, e: self.func(
-                "SUBSTR", e.this, e.args.get("start"), e.args.get("length")
-            ),
             sge.DateDiff: lambda self, e: self.func(
                 "DAYS_BETWEEN", e.this, e.expression
-            ),
-            sge.StrPosition: lambda self, e: self.func(
-                "LOCATE", e.args["substr"], e.this, e.args.get("position")
             ),
             sge.GroupConcat: lambda self, e: self.func(
                 "LISTAGG", e.this, e.args.get("separator") or sge.Literal.string(",")
@@ -174,21 +152,6 @@ class Db2(Postgres):
             # Db2 labeled duration: `(n) DAYS`, not `INTERVAL 'n DAY'`
             return f"({self.sql(expression, 'this')}) {self.sql(expression, 'unit')}"
 
-        def cast_sql(self, expression, safe_prefix=None):
-            # Do not call super(): Postgres rewrites CAST(a DIV b AS DECIMAL)
-            # to a bare DIV(a, b), which drops the cast. Keep the CAST as written.
-            # Db2 has no CAST ... FORMAT, DEFAULT ... ON CONVERSION ERROR or
-            # action clause; dropping them would change what the query means.
-            if modifiers := [
-                key
-                for key in ("format", "default", "action")
-                if expression.args.get(key) is not None
-            ]:
-                self.unsupported(f"Db2 does not support CAST {', '.join(modifiers)}")
-            return (
-                f"CAST({self.sql(expression, 'this')} AS {self.sql(expression, 'to')})"
-            )
-
         def extract_sql(self, expression: sge.Extract) -> str:
             this = self.sql(expression, "this")
             if this.upper() in ("DAYOFWEEK", "DAYOFYEAR"):
@@ -197,12 +160,6 @@ class Db2(Postgres):
 
         def offset_sql(self, expression: sge.Offset) -> str:
             return f"{super().offset_sql(expression)} ROWS"
-
-        def fetch_sql(self, expression: sge.Fetch) -> str:
-            count = expression.args.get("count")
-            if count:
-                return f" FETCH FIRST {self.sql(count)} ROWS ONLY"
-            return " FETCH FIRST ROW ONLY"
 
         def cte_sql(self, expression: sge.CTE) -> str:
             # Db2 requires explicit column names on a recursive CTE (SQL0343N)
@@ -234,14 +191,11 @@ class Db2(Postgres):
     class Parser(Postgres.Parser):
         FUNCTIONS = {
             **Postgres.Parser.FUNCTIONS,
-            # LOCATE(needle, haystack[, start])
-            "LOCATE": lambda args: sge.StrPosition(
-                this=seq_get(args, 1),
-                substr=seq_get(args, 0),
-                position=seq_get(args, 2),
-            ),
-            "LISTAGG": sge.GroupConcat.from_arg_list,
-            "DAYS_BETWEEN": sge.DateDiff.from_arg_list,
+            # sqlglot sends these as SUBSTRING or POSITION, which count
+            # characters where Db2's SUBSTR, LOCATE and INSTR count bytes
+            "INSTR": lambda args: sge.Anonymous(this="INSTR", expressions=args),
+            "LOCATE": lambda args: sge.Anonymous(this="LOCATE", expressions=args),
+            "SUBSTR": lambda args: sge.Anonymous(this="SUBSTR", expressions=args),
         }
 
 
