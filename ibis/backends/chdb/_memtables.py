@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import functools
 
+# bound once, because a table registered as "globals" shadows the builtin here
+_NAMESPACE = globals()
+
 
 def _register(name, table):
-    globals()[name] = table
+    _NAMESPACE[name] = table
 
 
 def _unregister(name):
-    globals().pop(name, None)
+    _NAMESPACE.pop(name, None)
 
 
 def _query(session, sql, fmt="CSV"):

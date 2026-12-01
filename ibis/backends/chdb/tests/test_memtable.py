@@ -50,3 +50,11 @@ def test_external_tables_reject_reserved_names(mem, name):
     with pytest.raises(com.IbisInputError, match=name):
         mem.raw_sql(f"SELECT * FROM Python({name})", external_tables={name: {"a": [1]}})
     assert mem.execute(ibis.memtable({"a": [1, 2]}).a.sum()) == 3
+
+
+def test_external_table_named_globals(mem):
+    result = mem.raw_sql(
+        "SELECT * FROM Python(globals)", external_tables={"globals": {"a": [1]}}
+    )
+    assert str(result) == "1\n"
+    assert mem.execute(ibis.memtable({"a": [1, 2]}).a.sum()) == 3
