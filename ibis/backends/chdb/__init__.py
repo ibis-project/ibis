@@ -72,20 +72,33 @@ def _relabel_fields(arr, dtype: dt.DataType):
     Descends through arrays and structs so a name-based cast lines up at every
     nesting depth (chDB emits anonymous tuples as fields '1', '2', ...).
     """
+    # declare nullability too: pyarrow<20 won't cast nullable to non-nullable
     if dtype.is_struct() and pa.types.is_struct(arr.type):
         children = [
             _relabel_fields(arr.field(i), typ) for i, typ in enumerate(dtype.types)
         ]
-        return pa.StructArray.from_arrays(
-            children, names=list(dtype.names), mask=arr.is_null()
-        )
+        fields = [
+            pa.field(name, child.type, nullable=typ.nullable)
+            for name, child, typ in zip(dtype.names, children, dtype.types)
+        ]
+        return pa.StructArray.from_arrays(children, fields=fields, mask=arr.is_null())
     if dtype.is_array() and pa.types.is_list(arr.type):
+        values = _relabel_fields(arr.values, dtype.value_type)
+        item = pa.field("item", values.type, nullable=dtype.value_type.nullable)
         return pa.ListArray.from_arrays(
-            arr.offsets,
-            _relabel_fields(arr.values, dtype.value_type),
-            mask=arr.is_null(),
+            arr.offsets, values, type=pa.list_(item), mask=arr.is_null()
         )
     return arr
+
+
+def _needs_relabel(typ: pa.DataType, dtype: dt.DataType) -> bool:
+    if dtype.is_struct() and pa.types.is_struct(typ):
+        return [field.name for field in typ] != list(dtype.names) or any(
+            _needs_relabel(field.type, child) for field, child in zip(typ, dtype.types)
+        )
+    if dtype.is_array() and pa.types.is_list(typ):
+        return _needs_relabel(typ.value_type, dtype.value_type)
+    return False
 
 
 def _combined(col):
@@ -158,7 +171,7 @@ class ChdbArrowConverter(PyArrowData):
         # chDB emits anonymous tuples with positional field names ('1','2',...);
         # relabel to the declared field names at every nesting depth (Arrow
         # matches struct fields by name, incl. structs nested inside arrays).
-        if dtype.is_struct() and pa.types.is_struct(column.type):
+        if _needs_relabel(column.type, dtype):
             column = _relabel_fields(_combined(column), dtype)
             if column.type == pa_type:
                 return column

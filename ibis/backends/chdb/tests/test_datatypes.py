@@ -77,6 +77,17 @@ def test_struct_type(mem):
     assert mem.to_pyarrow(expr).column("t").to_pylist() == [{"f0": 1, "f1": "x"}]
 
 
+def test_array_of_structs(mem):
+    expr = mem.sql("SELECT [[tuple(1, 'x')]] AS a")
+    assert mem.to_pyarrow(expr).column("a").to_pylist() == [[[{"f0": 1, "f1": "x"}]]]
+
+
+def test_zip_keeps_values(mem):
+    t = ibis.memtable({"x": [[1, 2]], "y": [["a", "b"]]})
+    result = mem.to_pyarrow(t.x.zip(t.y)).to_pylist()
+    assert result == [[{"f1": 1, "f2": "a"}, {"f1": 2, "f2": "b"}]]
+
+
 def test_null_struct_row_preserved(mem):
     # a null struct row must come back as None, not the underlying tuple values
     t = ibis.memtable({"i": [1, 2, 3]})
