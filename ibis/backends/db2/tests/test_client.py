@@ -299,6 +299,11 @@ def test_random_outside_a_window_key_still_compiles(expr):
     assert "RANDOM()" in ibis.to_sql(expr, dialect="db2")
 
 
+def test_select_without_from_uses_sysdummy():
+    expr = ibis.literal(1).name("x").as_table()
+    assert "FROM SYSIBM.SYSDUMMY1" in ibis.to_sql(expr, dialect="db2")
+
+
 @pytest.mark.parametrize(
     ("name", "date", "expected"),
     [

@@ -16,6 +16,7 @@ def _get_arg_name(expr_cls: type[sge.Expression], *args: str) -> str:
 # to keep the code backward compatible, we take the first valid arg name
 WITH_ARG = _get_arg_name(sge.Select, "with", "with_")
 EXCEPT_ARG = _get_arg_name(sge.Star, "except", "except_")
+FROM_ARG = _get_arg_name(sge.Select, "from", "from_")
 DROP_ARG = _get_arg_name(sge.Drop, "this", "tables")
 
 

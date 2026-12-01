@@ -24,6 +24,8 @@ from sqlglot.dialects.dialect import NormalizationStrategy, no_ilike_sql, rename
 from sqlglot.helper import find_new_name, seq_get
 from sqlglot.tokens import TokenType
 
+from ibis.backends.sql.compilers._compat import FROM_ARG
+
 
 class ClickHouse(_ClickHouse):
     class Generator(_ClickHouse.Generator):
@@ -68,9 +70,9 @@ with contextlib.suppress(AttributeError):
 
 def _db2_add_sysdummy(expression: sge.Expr) -> sge.Expr:
     """Db2 requires a FROM clause on every SELECT."""
-    if isinstance(expression, sge.Select) and not expression.args.get("from_"):
+    if isinstance(expression, sge.Select) and not expression.args.get(FROM_ARG):
         expression.set(
-            "from_",
+            FROM_ARG,
             sge.From(
                 this=sge.Table(
                     this=sge.to_identifier("SYSDUMMY1"), db=sge.to_identifier("SYSIBM")
