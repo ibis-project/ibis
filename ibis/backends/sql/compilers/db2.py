@@ -203,15 +203,22 @@ class Db2Compiler(SQLGlotCompiler):
                 micros = self.cast((arg - self.f.floor(arg)) * 1000000, dt.int64)
                 result += sge.Interval(this=micros, unit=self.v.MICROSECOND)
             return self.cast(result, to)
-        if from_.is_floating() and to.is_boolean():
-            # Db2 cannot CAST a DOUBLE to BOOLEAN (SQL0440N). NULL matches
-            # neither branch, so it stays NULL.
+        if from_.is_boolean() and (to.is_floating() or to.is_decimal()):
+            # Db2 cannot CAST a BOOLEAN to DOUBLE or DECIMAL (SQL0461N).
+            arg = self.cast(arg, dt.int32)
+        if (from_.is_floating() or from_.is_decimal()) and to.is_boolean():
+            # Db2 cannot CAST a DOUBLE or DECIMAL to BOOLEAN (SQL0440N).
             return sge.Case(
                 ifs=[
                     sge.If(this=arg.neq(0), true=sge.true()),
                     sge.If(this=arg.eq(0), true=sge.false()),
                 ]
             )
+        if from_.is_timestamp() and to.is_integer():
+            # Db2 casts a timestamp to BIGINT as yyyymmddhhmmss.
+            days = self.f.anon.days(arg) - self.f.anon.days(sge.convert("1970-01-01"))
+            seconds = self.cast(days, dt.int64) * 86400
+            return self.cast(seconds + self.f.anon.midnight_seconds(arg), to)
         if from_.is_timestamp() and to.is_string():
             # Db2 renders a timestamp as 2020-01-31-10.11.12.345678; use the
             # space-separated form the other backends produce.
@@ -234,6 +241,11 @@ class Db2Compiler(SQLGlotCompiler):
             # first makes it castable; Db2 12.1 accepts both forms.
             arg = self.cast(arg, dt.string)
         return self.cast(arg, to)
+
+    def visit_TryCast(self, op, *, arg, to):
+        if op.arg.dtype.is_timestamp() and to.is_integer():
+            return self.visit_Cast(op, arg=arg, to=to)
+        return super().visit_TryCast(op, arg=arg, to=to)
 
     def visit_Log(self, op, *, arg, base):
         # Db2 has LN and LOG10 but no two-argument LOG(base, x); other bases

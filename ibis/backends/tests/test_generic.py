@@ -2101,9 +2101,6 @@ def test_cast_computed_bool_to_string(alltypes, df) -> None:
                     ["mysql", "singlestoredb"], reason="returns 20230101000000"
                 ),
                 pytest.mark.notyet(["mssql"], raises=PyODBCDataError),
-                pytest.mark.notimpl(
-                    ["db2"], reason="returns 20230101000000 instead of unix timestamp"
-                ),
             ],
         ),
     ],

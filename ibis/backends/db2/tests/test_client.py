@@ -216,11 +216,17 @@ def test_to_pyarrow_batches_are_normalized_in_every_chunk(con, arrow_table):
     assert values == [1.5, 3.0, 4.5, None]
 
 
-def test_cast_float_to_boolean(con):
-    # Used to fail with SQL0440N: Db2 cannot CAST a DOUBLE to BOOLEAN.
-    t = ibis.memtable({"f": [0.0, 2.5, -1.0, None]}, schema={"f": "float64"})
-    result = con.execute(t.f.cast("boolean"))
-    assert result.tolist() == [False, True, True, None]
+def test_casts_between_numbers_and_booleans(con):
+    t = ibis.memtable(
+        {"f": [0.0, 2.5, -1.0, None], "d": [0, 3, -2, None]},
+        schema={"f": "float64", "d": "decimal(10, 2)"},
+    )
+    result = con.execute(t.select(f=t.f.cast("boolean"), d=t.d.cast("boolean")))
+    assert result["f"].tolist() == result["d"].tolist() == [False, True, True, None]
+    b = ibis.memtable({"b": [True, False, None]}, schema={"b": "boolean"})
+    result = con.execute(b.select(f=b.b.cast("float64"), d=b.b.cast("decimal(10, 2)")))
+    assert result["f"].tolist()[:2] == [1.0, 0.0]
+    assert [x if x is None else float(x) for x in result["d"]] == [1.0, 0.0, None]
 
 
 def test_sql_accepts_current_date_special_register(con):
@@ -403,7 +409,7 @@ def test_string_join_null_semantics(con, sep, expected):
     assert con.to_pyarrow(expr)["v"].to_pylist() == expected
 
 
-def test_float_cast_to_timestamp(con):
+def test_casts_between_numbers_and_timestamps(con):
     floats = ibis.memtable(
         {"k": [1, 2, 3, 4], "v": [1.5, -0.5, 0.0, None]},
         schema={"k": "int64", "v": "float64"},
@@ -417,6 +423,13 @@ def test_float_cast_to_timestamp(con):
         datetime.datetime(1970, 1, 1),
         None,
     ]
+    ts = [datetime.datetime(2024, 1, 2, 3, 4, 5, 678000), datetime.datetime(2050, 6, 7)]
+    ts += [datetime.datetime(1960, 1, 1, 0, 0, 1)]
+    t = ibis.memtable({"ts": ts}, schema={"ts": "timestamp(6)"})
+    epoch = t.ts.cast("int64")
+    result = con.execute(t.select(epoch=epoch, back=epoch.cast("timestamp")))
+    assert result["epoch"].tolist() == [1704164645, 2538172800, -315619199]
+    assert result["back"].tolist() == [x.replace(microsecond=0) for x in ts]
 
 
 def test_timestamp_literal_with_offset_raises(con):
