@@ -108,11 +108,14 @@ class Db2Compiler(SQLGlotCompiler):
         ops.HashBytes,
     )
 
-    # Keep this empty; do not delete it. `__init_subclass__` runs after the class
-    # body and applies every entry of the inherited SIMPLE_OPS table, which
-    # overwrites `visit_*` methods the class already defines (for example
-    # StringLength, Atan2, Translate and Any).
-    SIMPLE_OPS = {}
+    SIMPLE_OPS = {
+        ops.ApproxMedian: "median",
+        ops.DateDiff: "days_between",
+        ops.DayOfWeekName: "dayname",
+        # EXTRACT(SECOND ...) includes fractional seconds.
+        ops.ExtractSecond: "second",
+        ops.RegexReplace: "regexp_replace",
+    }
 
     @staticmethod
     def _generate_groups(groups):
@@ -327,9 +330,6 @@ class Db2Compiler(SQLGlotCompiler):
         # REGEXP_SUBSTR(source, pattern, start, occurrence, flags, group)
         return self.f.anon.regexp_substr(arg, pattern, 1, 1, "", index)
 
-    def visit_RegexReplace(self, op, *, arg, pattern, replacement, **kwargs):
-        return self.f.anon.regexp_replace(arg, pattern, replacement)
-
     def visit_Arbitrary(self, op, *, arg, where):
         # Db2 has no ANY_VALUE, ARBITRARY or FIRST aggregate. Arbitrary only
         # promises *some* non-null value, so MIN is a valid choice: it ignores
@@ -337,10 +337,6 @@ class Db2Compiler(SQLGlotCompiler):
         # fails on CLOB, BLOB, LONG VARCHAR, DBCLOB and XML columns. `where` is
         # folded into a CASE by `self.agg` because Db2 has no FILTER clause.
         return self.agg.min(arg, where=where)
-
-    def visit_ApproxMedian(self, op, *, arg, where):
-        # Db2 has no APPROX_QUANTILE.
-        return self.visit_Median(op, arg=arg, where=where)
 
     def visit_CountDistinct(self, op, *, arg, where):
         if where is not None:
@@ -500,9 +496,6 @@ class Db2Compiler(SQLGlotCompiler):
 
     # `a - b` on Db2 dates, timestamps and times is a packed-decimal duration
     # (YYYYMMDD...), not a count of days or seconds.
-    def visit_DateDiff(self, op, *, left, right):
-        return self.f.days_between(left, right)
-
     def visit_TimestampDiff(self, op, *, left, right):
         # SECONDS_BETWEEN truncates toward zero; floor the exact difference so
         # negative fractions round the same way as the other backends.
@@ -570,19 +563,11 @@ class Db2Compiler(SQLGlotCompiler):
             raise com.UnsupportedOperationError(f"Unsupported truncate unit {unit}")
         return self.f.anon.trunc(arg, mapped)
 
-    def visit_TimestampTruncate(self, op, *, arg, unit):
-        return self.visit_DateTruncate(op, arg=arg, unit=unit)
-
-    def visit_ExtractSecond(self, op, *, arg):
-        # EXTRACT(SECOND ...) returns the fractional seconds; SECOND() does not.
-        return self.f.anon.second(arg)
+    visit_TimestampTruncate = visit_DateTruncate
 
     def visit_DayOfWeekIndex(self, op, *, arg):
         # DAYOFWEEK is 1=Sunday..7=Saturday; Ibis wants 0=Monday..6=Sunday.
         return sge.Mod(this=self.f.anon.dayofweek(arg) + 5, expression=sge.convert(7))
-
-    def visit_DayOfWeekName(self, op, *, arg):
-        return self.f.anon.dayname(arg)
 
     def visit_RandomUUID(self, op):
         # Built-in since Db2 12.1: returns a version 4 UUID as CHAR(36), in
