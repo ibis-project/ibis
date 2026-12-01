@@ -237,7 +237,6 @@ def test_casts_between_numbers_and_booleans(con):
 
 
 def test_sql_accepts_current_date_special_register(con):
-    # Used to parse as `CURRENT AS DATE` or raise ParseError.
     t = con.sql(
         "SELECT CURRENT DATE AS d, CURRENT TIMESTAMP AS ts FROM SYSIBM.SYSDUMMY1"
     )
@@ -246,7 +245,6 @@ def test_sql_accepts_current_date_special_register(con):
 
 
 def test_cast_timestamp_to_string(con):
-    # Used to return 2020-01-31-10.11.12.345678, with dashes and dots.
     t = ibis.memtable(
         {
             "ts": [
@@ -280,7 +278,7 @@ _RANDOM_SUBQUERY = _RANDOM_U.filter(ibis.random() < 0.5).z.count().as_scalar()
     ],
 )
 def test_window_keyed_by_random_is_not_defined(window):
-    # Db2 rejects RAND() and RANDOM() in a window's ORDER BY or PARTITION BY (SQL0583N).
+    # Db2 rejects RANDOM() in a window's ORDER BY or PARTITION BY (SQL0583N).
     expr = _RANDOM_T.select(c=ibis.ntile(2).over(**window))
     with pytest.raises(com.OperationNotDefinedError, match="by a random value"):
         ibis.to_sql(expr, dialect="db2")
@@ -557,7 +555,7 @@ def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
     ],
 )
 def test_ratio_window_functions_return_every_row(con, func, expected):
-    # Long DECFLOAT values (e.g. 1/999) can't be fetched by ibm_db; see the DOUBLE cast.
+    # ibm_db can't fetch long DECFLOAT values such as 1/999; the compiler casts them.
     n = 999
     t = ibis.memtable({"x": list(range(1, n + 1))})
     result = con.execute(t.mutate(r=func().over(order_by=t.x)).order_by("x"))

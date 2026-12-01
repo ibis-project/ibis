@@ -1812,9 +1812,8 @@ class Db2Type(SqlglotType):
         cls, length: sge.DataTypeParam | None = None, nullable: bool | None = None
     ) -> dt.String:
         bound = int(length.this.this) if length is not None else None
-        # An unbounded `string` is created as VARCHAR(32672), so read that back
-        # as unbounded. A column declared VARCHAR(32672) is indistinguishable
-        # from it and is read back the same way.
+        # An unbounded `string` is created as VARCHAR(32672), so read that length
+        # back as unbounded; a column declared that way is read back the same.
         if bound == cls.max_varchar_length:
             bound = None
         return dt.String(length=bound, nullable=nullable)

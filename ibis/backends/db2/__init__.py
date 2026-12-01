@@ -33,8 +33,7 @@ if TYPE_CHECKING:
 
 
 def _temporary_properties():
-    # Db2 deletes the rows of a GLOBAL TEMPORARY table at every commit by
-    # default; keep them for the life of the session.
+    # Db2 deletes the rows of a GLOBAL TEMPORARY table at every commit by default.
     return [
         sge.GlobalProperty(),
         sge.TemporaryProperty(),
@@ -203,7 +202,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
 
     def _from_url(self, url: ParseResult, **kwarg_overrides):
         kwargs = {}
-        # The path is /database or /database/schema.
         database, *schema = url.path[1:].split("/", 1)
         if url.username:
             kwargs["user"] = url.username
@@ -218,8 +216,7 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         if schema:
             kwargs["schema"] = schema[0]
 
-        # `ibis.connect` has already turned the URL query string into keyword
-        # arguments and passed them in `kwarg_overrides`.
+        # `ibis.connect` passes the URL query string in `kwarg_overrides`.
         kwargs.update(kwarg_overrides)
         self._convert_kwargs(kwargs)
         return self.connect(**kwargs)

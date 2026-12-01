@@ -123,9 +123,8 @@ class Db2Compiler(SQLGlotCompiler):
 
     @staticmethod
     def _minimize_spec(op, spec):
-        # Db2 accepts a window frame only on aggregates and on
-        # FIRST_VALUE/LAST_VALUE/NTH_VALUE; ranking and shift functions
-        # (ROW_NUMBER, RANK, NTILE, LAG, ...) raise a syntax error with one.
+        # Db2 accepts a window frame only on aggregates and FIRST_VALUE,
+        # LAST_VALUE and NTH_VALUE; ranking and shift functions raise a syntax error.
         if isinstance(func := op.func, ops.Analytic) and not isinstance(
             func, (ops.First, ops.Last, FirstValue, LastValue, ops.NthValue)
         ):
@@ -172,9 +171,9 @@ class Db2Compiler(SQLGlotCompiler):
             order_by=order_by,
         )
         if isinstance(op.func, (ops.CumeDist, ops.PercentRank)):
-            # ibm_db can't fetch DECFLOAT values whose text form is 37 or more
-            # characters (CLI0111E); 3.3.0 drops those rows silently. Cast to
-            # DOUBLE. See https://github.com/ibmdb/python-ibmdb/issues/1075.
+            # ibm_db fails on DECFLOAT values of 37 or more characters (CLI0111E, or the
+            # rows are silently dropped), so cast to DOUBLE.
+            # See https://github.com/ibmdb/python-ibmdb/issues/1075.
             return self.cast(window, dt.float64)
         return window
 
@@ -183,9 +182,8 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.acos(-1)
 
     def visit_Divide(self, op, *, left, right):
-        # Db2 divides integers as integers. sqlglot adds the CAST to DOUBLE
-        # itself, but `compile` generates SQL with copy=False, so the cast is
-        # lost when a node is shared (e.g. `x / x.sum()`) and the result is 0.
+        # Db2 divides integers as integers. sqlglot's own CAST to DOUBLE is lost
+        # when a node is shared (e.g. `x / x.sum()`), so cast here.
         if all(arg.dtype.is_integer() for arg in op.args):
             left = self.cast(left, dt.float64)
         return self.binop(sge.Div, left, right)
@@ -231,9 +229,8 @@ class Db2Compiler(SQLGlotCompiler):
             # space-separated form the other backends produce.
             return self.f.anon.varchar_format(arg, "YYYY-MM-DD HH24:MI:SS.FF6")
         if op.arg.dtype.is_boolean() and to.is_string():
-            # CAST(boolean AS VARCHAR) renders TRUE/FALSE; use the lowercase
-            # rendering that the other backends produce. NULL matches neither
-            # branch, so it stays NULL.
+            # CAST(boolean AS VARCHAR) gives TRUE/FALSE; Ibis wants lowercase.
+            # NULL matches neither branch, so it stays NULL.
             return sge.Case(
                 ifs=[
                     sge.If(this=arg, true=sge.Literal.string("true")),
@@ -246,8 +243,7 @@ class Db2Compiler(SQLGlotCompiler):
             to.is_date() or to.is_time() or to.is_timestamp()
         ):
             # Db2 11.5 types a long string concatenation as LONG VARCHAR, which
-            # it cannot cast to a datetime type. Casting to VARCHAR(32672)
-            # first makes it castable; Db2 12.1 accepts both forms.
+            # can't be cast to a datetime type; cast to VARCHAR(32672) first.
             arg = self.cast(arg, dt.string)
         return self.cast(arg, to)
 
@@ -282,9 +278,8 @@ class Db2Compiler(SQLGlotCompiler):
 
     @staticmethod
     def _char_units():
-        # Db2 string functions count bytes when STRING_UNITS is SYSTEM (the
-        # default), so non-ASCII text gives wrong lengths and positions.
-        # CODEUNITS32 makes them count characters.
+        # Db2 string functions count bytes by default (STRING_UNITS SYSTEM);
+        # CODEUNITS32 counts characters.
         return sge.Var(this="CODEUNITS32")
 
     def visit_StringLength(self, op, *, arg):
@@ -320,9 +315,8 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.translate(arg, to_str, from_str)
 
     def visit_StringFind(self, op, *, arg, substr, start, end, **kwargs):
-        # LOCATE is 1-based, ibis `start` is 0-based; the 1->0 conversion of the
-        # result is done by the `one_to_zero_index` rewrite, so only `start`
-        # needs shifting here.
+        # LOCATE is 1-based and Ibis is 0-based; the `one_to_zero_index` rewrite
+        # converts the result, so only `start` is shifted here.
         start = sge.convert(1) if start is None else start + sge.convert(1)
         return self.f.anon.locate(substr, arg, start, self._char_units())
 
@@ -331,11 +325,9 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.anon.regexp_substr(arg, pattern, 1, 1, "", index)
 
     def visit_Arbitrary(self, op, *, arg, where):
-        # Db2 has no ANY_VALUE, ARBITRARY or FIRST aggregate. Arbitrary only
-        # promises *some* non-null value, so MIN is a valid choice: it ignores
-        # NULLs and is deterministic. It may do more work than ANY_VALUE and
-        # fails on CLOB, BLOB, LONG VARCHAR, DBCLOB and XML columns. `where` is
-        # folded into a CASE by `self.agg` because Db2 has no FILTER clause.
+        # Db2 has no ANY_VALUE or FIRST aggregate; MIN ignores NULLs and is
+        # deterministic, but fails on CLOB, BLOB, LONG VARCHAR, DBCLOB and XML.
+        # `where` becomes a CASE in `self.agg` because Db2 has no FILTER clause.
         return self.agg.min(arg, where=where)
 
     def visit_CountDistinct(self, op, *, arg, where):
@@ -349,10 +341,8 @@ class Db2Compiler(SQLGlotCompiler):
 
     @staticmethod
     def _bool_as_int(arg):
-        # Db2 has no boolean aggregates (BOOL_OR, or MAX over a boolean), so
-        # aggregate the argument as 1/0. A NULL argument stays NULL, because
-        # neither WHEN branch fires for it and there is no ELSE; MAX and MIN
-        # then ignore it, as Ibis expects.
+        # Db2 has no boolean aggregates, so aggregate 1/0. NULL matches neither
+        # WHEN branch, so it stays NULL and MAX and MIN ignore it.
         return sge.Case(
             ifs=[
                 sge.If(this=arg, true=sge.convert(1)),
@@ -385,18 +375,15 @@ class Db2Compiler(SQLGlotCompiler):
     def visit_Mean(self, op, *, arg, where):
         dtype = op.arg.dtype
         if dtype.is_boolean():
-            # Db2 cannot cast BOOLEAN directly to DOUBLE (SQL0461N); go through
-            # int32 first.
+            # Db2 cannot cast BOOLEAN directly to DOUBLE (SQL0461N); go through int32.
             arg = self.cast(arg, dt.int32)
         if dtype.is_boolean() or dtype.is_integer():
-            # AVG over an integer column returns an integer in Db2, which
-            # truncates the mean.
+            # AVG over an integer column is an integer in Db2, which truncates the mean.
             arg = self.cast(arg, dt.float64)
         return self.agg.avg(arg, where=where)
 
     def visit_CountStar(self, op, *, arg, where):
-        # Db2 does not accept `*` inside a CASE expression, so count a
-        # constant for the rows that match `where` instead.
+        # Db2 does not accept `*` inside a CASE; count a constant for matching rows.
         if where is not None:
             return self.f.count(self.if_(where, 1, NULL))
         return self.f.count(STAR)
@@ -414,10 +401,9 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.listagg(arg, sep)
 
     def visit_Capitalize(self, op, *, arg):
-        # The default lowering emits SUBSTR(s, 2, LENGTH(s)). Db2 pads that
-        # result with blanks on VARCHAR columns, raises SQL0138N on literals,
-        # and counts bytes rather than characters. SUBSTRING counts characters,
-        # and omitting the length returns the rest.
+        # The default SUBSTR(s, 2, LENGTH(s)) pads with blanks on VARCHAR columns,
+        # raises SQL0138N on literals and counts bytes. SUBSTRING counts characters
+        # and returns the rest when the length is omitted.
         units = self._char_units()
         first = self.f.substring(arg, 1, 1)
         rest = self.f.substring(arg, 2)
@@ -441,10 +427,9 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.anon.rtrim(arg, string.whitespace)
 
     def visit_StringJoin(self, op, *, arg, sep):
-        # Db2 has no CONCAT_WS. `||` returns NULL if any operand is NULL, but
-        # CONCAT_WS skips NULL operands, so prefix every non-NULL operand with
-        # the separator and drop the leading one. All-NULL input gives '' and a
-        # NULL separator gives NULL, as with CONCAT_WS.
+        # Db2 has no CONCAT_WS, and `||` returns NULL if any operand is NULL. Prefix
+        # each non-NULL operand with the separator and drop the first one. All-NULL
+        # input gives '' and a NULL separator gives NULL, as with CONCAT_WS.
         terms = [
             self.if_(a.is_(NULL), sge.convert(""), self.f.concat(sep, a)) for a in arg
         ]
@@ -456,9 +441,8 @@ class Db2Compiler(SQLGlotCompiler):
         if dtype.is_date():
             return self.f.date(value.isoformat())
         if dtype.is_timestamp() and value.utcoffset():
-            # Db2 timestamps have no time zone and reject an offset in the
-            # string, so a non-zero offset can't be represented. `utcoffset()`
-            # is None for a naive value and a zero timedelta for UTC.
+            # Db2 timestamps have no time zone and reject an offset in the string.
+            # `utcoffset()` is None for a naive value and zero for UTC.
             raise com.UnsupportedOperationError(
                 "Db2 timestamps have no time zone; cannot compile a timestamp "
                 f"literal with a non-zero UTC offset: {value}"
@@ -570,9 +554,8 @@ class Db2Compiler(SQLGlotCompiler):
         return sge.Mod(this=self.f.anon.dayofweek(arg) + 5, expression=sge.convert(7))
 
     def visit_RandomUUID(self, op):
-        # Built-in since Db2 12.1: returns a version 4 UUID as CHAR(36), in
-        # uppercase; Ibis (like Python's uuid) uses lowercase.
-        # (GENERATE_UNIQUE() is not a UUID.)
+        # Db2 12.1 adds GENERATE_UUID; it returns an uppercase CHAR(36), Ibis uses
+        # lowercase. (GENERATE_UNIQUE() is not a UUID.)
         return self.f.lower(self.f.anon.generate_uuid())
 
 
