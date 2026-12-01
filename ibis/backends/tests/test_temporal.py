@@ -767,7 +767,7 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
             id="timestamp-add-interval-binop",
             marks=[
                 pytest.mark.notimpl(
-                    ["snowflake", "sqlite", "bigquery", "exasol", "mssql"],
+                    ["snowflake", "sqlite", "bigquery", "exasol", "mssql", "db2"],
                     raises=com.OperationNotDefinedError,
                 ),
                 pytest.mark.notimpl(["impala"], raises=com.UnsupportedOperationError),
@@ -778,7 +778,6 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
                     raises=ValidationError,
                     reason="Given argument with datatype interval('D') is not implicitly castable to string",
                 ),
-                pytest.mark.notimpl(["db2"], raises=IbmDb2Error),
                 sqlite_without_ymd_intervals,
             ],
         ),
@@ -792,13 +791,20 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
             id="timestamp-add-interval-binop-different-units",
             marks=[
                 pytest.mark.notimpl(
-                    ["sqlite", "polars", "snowflake", "bigquery", "exasol", "mssql"],
+                    [
+                        "sqlite",
+                        "polars",
+                        "snowflake",
+                        "bigquery",
+                        "exasol",
+                        "mssql",
+                        "db2",
+                    ],
                     raises=com.OperationNotDefinedError,
                 ),
                 pytest.mark.notimpl(["impala"], raises=com.UnsupportedOperationError),
                 pytest.mark.notimpl(["mysql", "singlestoredb"], raises=sg.ParseError),
                 pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError),
-                pytest.mark.notimpl(["db2"], raises=IbmDb2Error),
                 sqlite_without_ymd_intervals,
             ],
         ),

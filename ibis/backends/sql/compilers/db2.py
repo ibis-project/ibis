@@ -63,6 +63,9 @@ class Db2Compiler(SQLGlotCompiler):
         ops.ExtractEpochSeconds,
         ops.Strftime,
         ops.TimestampBucket,
+        ops.IntervalAdd,
+        ops.IntervalSubtract,
+        ops.IntervalMultiply,
         # numeric
         ops.IsNan,
         ops.IsInf,
