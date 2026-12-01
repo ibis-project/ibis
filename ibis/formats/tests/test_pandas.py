@@ -498,3 +498,24 @@ def test_schema_doesnt_match_input_columns():
     schema = sch.Schema({"a": "int64", "b": "int64"})
     with pytest.raises(ValueError, match="schema names don't match"):
         PandasData.convert_table(df, schema)
+
+
+def test_convert_map_with_unhashable_keys():
+    # https://github.com/ibis-project/ibis/issues/8604
+    # maps with array keys cannot be dicts (lists are unhashable), so the
+    # (key, value) pairs are kept as a list
+    df = pd.DataFrame({"m": [[([1, 2], "a"), ([3], "b")], None]})
+    schema = sch.Schema({"m": dt.Map(dt.Array(dt.int64), dt.string)})
+
+    result = PandasData.convert_table(df, schema)["m"].tolist()
+
+    assert result == [[([1, 2], "a"), ([3], "b")], None]
+
+
+def test_convert_map_with_hashable_keys():
+    df = pd.DataFrame({"m": [[("x", 1), ("y", 2)], None]})
+    schema = sch.Schema({"m": dt.Map(dt.string, dt.int64)})
+
+    result = PandasData.convert_table(df, schema)["m"].tolist()
+
+    assert result == [{"x": 1, "y": 2}, None]

@@ -49,9 +49,17 @@ def format_values(dtype, values, **fmt_kwargs):
 
 @format_values.register(dt.Map)
 def _(dtype, values, **fmt_kwargs):
-    return _format_nested(
-        [None if v is None else dict(v) for v in values], **fmt_kwargs
-    )
+    def _to_display(value):
+        if value is None:
+            return None
+        try:
+            return dict(value)
+        except TypeError:
+            # Keys are unhashable (e.g. array keys), so the map cannot be
+            # represented as a dict; keep the (key, value) pairs as a list.
+            return list(value)
+
+    return _format_nested([_to_display(v) for v in values], **fmt_kwargs)
 
 
 @format_values.register(dt.GeoSpatial)

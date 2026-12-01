@@ -429,10 +429,17 @@ class PandasData(DataMapper):
             if raw_row is None:
                 return raw_row
 
-            row = dict(raw_row)
-            return dict(
-                zip(map(convert_key, row.keys()), map(convert_value, row.values()))
-            )
+            pairs = raw_row.items() if isinstance(raw_row, dict) else raw_row
+            converted = [
+                (convert_key(key), convert_value(value)) for key, value in pairs
+            ]
+            try:
+                return dict(converted)
+            except TypeError:
+                # Keys are unhashable (e.g. array or struct keys), so the
+                # map cannot be represented as a dict; keep the
+                # (key, value) pairs as a list instead.
+                return converted
 
         return convert
 

@@ -167,6 +167,16 @@ def test_format_map_column():
     assert max_len is None
 
 
+def test_format_map_column_with_unhashable_keys():
+    # https://github.com/ibis-project/ibis/issues/8604
+    dtype = dt.Map(dt.Array(dt.int64), dt.string)
+    values = [[([1, 2], "a"), ([3], "b")], None]
+    fmts, min_len, max_len = format_column(dtype, values)
+    assert str(fmts[1]) == null
+    assert min_len == 20
+    assert max_len is None
+
+
 def test_format_fully_null_column():
     values = [None, None, None]
     fmts, *_ = format_column(dt.int64, values)
