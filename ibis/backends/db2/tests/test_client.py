@@ -223,6 +223,9 @@ def test_casts_between_numbers_and_booleans(con):
     )
     result = con.execute(t.select(f=t.f.cast("boolean"), d=t.d.cast("boolean")))
     assert result["f"].tolist() == result["d"].tolist() == [False, True, True, None]
+    inside = (t.f > -2) & (t.f < 2)
+    result = con.execute(inside.cast("string"))
+    assert result.tolist() == ["true", "false", "true", None]
     b = ibis.memtable({"b": [True, False, None]}, schema={"b": "boolean"})
     result = con.execute(b.select(f=b.b.cast("float64"), d=b.b.cast("decimal(10, 2)")))
     assert result["f"].tolist()[:2] == [1.0, 0.0]
@@ -605,7 +608,12 @@ def test_insert_overwrite_keeps_values(con, temp_table, temp_table2):
 def test_boolean_reductions(con):
     t = con.table("functional_alltypes")
     b = t.bool_col.cast("boolean")
+    both = (t.int_col >= 0) & (t.int_col < 5)
     expr = t.aggregate(
-        mn=b.min(), mx=b.max(), mn_where=b.min(where=b), mx_where=b.max(where=~b)
+        mn=b.min(),
+        mx=b.max(),
+        mn_where=b.min(where=b),
+        mx_where=b.max(where=~b),
+        all_both=both.all(),
     )
-    assert expr.execute().iloc[0].tolist() == [False, True, True, False]
+    assert expr.execute().iloc[0].tolist() == [False, True, True, False, False]

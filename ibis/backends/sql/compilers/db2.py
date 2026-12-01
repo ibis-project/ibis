@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import string
 
+import sqlglot as sg
 import sqlglot.expressions as sge
 
 import ibis.common.exceptions as com
@@ -233,7 +234,9 @@ class Db2Compiler(SQLGlotCompiler):
             return sge.Case(
                 ifs=[
                     sge.If(this=arg, true=sge.Literal.string("true")),
-                    sge.If(this=sge.Not(this=arg), true=sge.Literal.string("false")),
+                    sge.If(
+                        this=sg.not_(sge.paren(arg)), true=sge.Literal.string("false")
+                    ),
                 ]
             )
         if op.arg.dtype.is_string() and (
@@ -357,7 +360,7 @@ class Db2Compiler(SQLGlotCompiler):
         return sge.Case(
             ifs=[
                 sge.If(this=arg, true=sge.convert(1)),
-                sge.If(this=sge.Not(this=arg), true=sge.convert(0)),
+                sge.If(this=sg.not_(sge.paren(arg)), true=sge.convert(0)),
             ]
         )
 
