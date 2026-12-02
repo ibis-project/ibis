@@ -123,12 +123,6 @@ class Db2(Postgres):
             sge.Mod: rename_func("MOD"),
             sge.Pow: rename_func("POWER"),
             sge.BitwiseXor: lambda self, e: self.binary(e, "^"),
-            sge.DateDiff: lambda self, e: self.func(
-                "DAYS_BETWEEN", e.this, e.expression
-            ),
-            sge.GroupConcat: lambda self, e: self.func(
-                "LISTAGG", e.this, e.args.get("separator") or sge.Literal.string(",")
-            ),
             # sqlglot renders these as DAY_OF_WEEK, DAY_OF_YEAR and
             # DAY_OF_MONTH, which Db2 does not have (SQL0440N)
             sge.DayOfWeek: lambda self, e: self.func("DAYOFWEEK", e.this),
