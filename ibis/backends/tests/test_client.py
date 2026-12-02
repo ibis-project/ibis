@@ -348,10 +348,10 @@ def test_create_table_from_schema(con, new_schema, temp_table):
     raises=com.IbisError,
     reason="`tbl_properties` is required when creating table with schema",
 )
-@pytest.mark.notyet(
+@pytest.mark.notimpl(
     ["db2"],
     raises=AssertionError,
-    reason="Db2 keeps the definition of a global temporary table in the catalog after reconnect",
+    reason="db2 temp tables aren't cleaned up on reconnect because we use created global temporary tables",
 )
 def test_create_temporary_table_from_schema(con_no_data, new_schema):
     if con_no_data.name == "snowflake" and os.environ.get("SNOWFLAKE_SNOWPARK"):

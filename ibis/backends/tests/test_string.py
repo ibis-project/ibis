@@ -11,7 +11,6 @@ import ibis
 import ibis.common.exceptions as com
 from ibis.backends.tests.errors import (
     ClickHouseDatabaseError,
-    IbmDb2Error,
     MySQLOperationalError,
     OracleDatabaseError,
     PsycoPg2InternalError,
@@ -927,6 +926,7 @@ def test_array_string_join(con):
         "sqlite",
         "oracle",
         "flink",
+        "db2",
     ],
     reason="Backend doesn't support arrays",
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
@@ -936,7 +936,6 @@ def test_array_string_join(con):
     raises=PyDruidProgrammingError,
     reason="druid doesn't support empty array construction",
 )
-@pytest.mark.notimpl(["db2"], raises=Exception, strict=False)
 def test_empty_array_string_join(con):
     t = ibis.memtable({"arr": [[], ["a", "b", "c"]]})
 
@@ -1127,18 +1126,7 @@ def test_concat_with_null(con, fn):
         param((ibis.literal(None, str), None), id="null-null"),
         param((ibis.literal("abc"), None), id="abc-null"),
         param((ibis.literal("abc"), ibis.literal(None, str)), id="abc-typed-null"),
-        param(
-            (ibis.literal("abc"), "def", None),
-            id="abc-def-null",
-            marks=[
-                pytest.mark.notimpl(
-                    ["db2"],
-                    raises=IbmDb2Error,
-                    reason="DB2 has no variadic CONCAT function; || operator propagates NULL so add method passes",
-                    strict=False,
-                )
-            ],
-        ),
+        param((ibis.literal("abc"), "def", None), id="abc-def-null"),
     ],
 )
 @pytest.mark.parametrize(

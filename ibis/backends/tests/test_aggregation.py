@@ -985,18 +985,12 @@ def test_quantile(
     ],
 )
 @pytest.mark.notyet(
-    [
-        "druid",
-        "flink",
-        "impala",
-        "mysql",
-        "singlestoredb",
-        "sqlite",
-        "materialize",
-        "db2",
-    ],
+    ["druid", "flink", "impala", "mysql", "singlestoredb", "sqlite", "materialize"],
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
     reason="quantiles (approximate or otherwise) not supported",
+)
+@pytest.mark.notimpl(
+    ["db2"], raises=(com.OperationNotDefinedError, com.UnsupportedBackendType)
 )
 def test_approx_quantile(con, filtered, multi):
     t = ibis.memtable({"x": [0, 25, 25, 50, 75, 75, 100, 125, 125, 150, 175, 175, 200]})
