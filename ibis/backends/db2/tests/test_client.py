@@ -339,6 +339,12 @@ def test_select_without_from_uses_sysdummy():
             id="stddev_is_population",
         ),
         pytest.param(
+            "SELECT DATE('2024-01-31') + 1 MONTH FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[datetime.datetime(2024, 2, 29)]],
+            id="labeled_duration",
+        ),
+        pytest.param(
             "SELECT DISTINCT ON (a) a, b "
             "FROM (VALUES (1, 2), (1, 3), (2, 4)) AS t(a, b) ORDER BY a, b",
             "duckdb",
@@ -541,6 +547,9 @@ _T = ibis.table({"a": "int64", "b": "int64", "x": "float64", "s": "string"})
         pytest.param(_T.s.length(), id="length"),
         pytest.param(_T.s.substr(1), id="substr_start"),
         pytest.param(_T.s.capitalize(), id="capitalize"),
+        pytest.param(
+            ibis.table({"ts": "timestamp"}).ts + ibis.interval(days=1), id="interval"
+        ),
     ],
 )
 def test_compiled_sql_round_trips(con, expr):

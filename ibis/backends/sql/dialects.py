@@ -82,6 +82,11 @@ def _db2_add_sysdummy(expression: sge.Expr) -> sge.Expr:
     return expression
 
 
+_DB2_DURATION_UNITS = frozenset(
+    {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND"}
+)
+
+
 class Db2(Postgres):
     class Generator(Postgres.Generator):
         LIMIT_FETCH = "FETCH"
@@ -212,6 +217,27 @@ class Db2(Postgres):
                 )
             },
         }
+
+        def _parse_unary(self):
+            # Db2 labeled durations (ts + (1) DAY): Postgres reads the unit as an alias
+            after_sign = self._prev is not None and self._prev.token_type in (
+                TokenType.PLUS,
+                TokenType.DASH,
+            )
+            this = super()._parse_unary()
+            unit = self._curr
+            if (
+                after_sign
+                and this is not None
+                and unit is not None
+                and unit.token_type == TokenType.VAR
+                and unit.text.upper().removesuffix("S") in _DB2_DURATION_UNITS
+            ):
+                self._advance()
+                if isinstance(this, sge.Paren):
+                    this = this.this
+                return sge.Interval(this=this, unit=sge.var(unit.text.upper()))
+            return this
 
 
 class Druid(Postgres):
