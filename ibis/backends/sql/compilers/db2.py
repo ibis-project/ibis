@@ -182,9 +182,9 @@ class Db2Compiler(SQLGlotCompiler):
         return self.f.acos(-1)
 
     def visit_Divide(self, op, *, left, right):
-        # Db2 divides integers as integers. sqlglot's own CAST to DOUBLE is lost
-        # when a node is shared (e.g. `x / x.sum()`), so cast here.
-        if all(arg.dtype.is_integer() for arg in op.args):
+        # Ibis's Divide is float64. Db2 divides integers as integers and cuts DECIMAL
+        # quotients to scale 31-p+s-s'; sqlglot's own cast is lost for `x / x.sum()`.
+        if not any(arg.dtype.is_floating() for arg in op.args):
             left = self.cast(left, dt.float64)
         return self.binop(sge.Div, left, right)
 

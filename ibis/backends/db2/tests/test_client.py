@@ -151,10 +151,20 @@ def test_from_connection_turns_autocommit_on():
             lambda t: t.x / t.x.sum(), [0.1, 0.2, 0.3, 0.4], id="divide_by_sum"
         ),
         pytest.param(lambda t: t.x / t.y, [0.5] * 4, id="divide_columns"),
+        pytest.param(
+            lambda t: t.x.cast("decimal(31, 6)") / t.x.cast("decimal(31, 6)").sum(),
+            [0.1, 0.2, 0.3, 0.4],
+            id="decimal_divide_by_sum",
+        ),
+        pytest.param(
+            lambda t: t.x.cast("decimal(31, 2)") / t.y.cast("decimal(10, 4)"),
+            [0.5] * 4,
+            id="decimal_divide_columns",
+        ),
         pytest.param(lambda t: t.x**-1, [1.0, 0.5, 1 / 3, 0.25], id="negative_power"),
     ],
 )
-def test_integer_arithmetic_is_floating_point(con, make_expr, expected):
+def test_arithmetic_is_floating_point(con, make_expr, expected):
     t = ibis.memtable({"x": [1, 2, 3, 4], "y": [2, 4, 6, 8]})
     expr = t.mutate(r=make_expr(t)).order_by("x")
     assert con.execute(expr)["r"].tolist() == pytest.approx(expected)
