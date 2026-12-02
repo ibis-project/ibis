@@ -1,5 +1,5 @@
 #!/bin/bash
-# Create the USER TEMPORARY tablespaces that ibis needs for GLOBAL TEMPORARY
+# Create the USER TEMPORARY tablespace that ibis needs for GLOBAL TEMPORARY
 # tables (used by `create_table(temp=True)` and in-memory tables).
 # The Db2 image runs this from /var/custom after the database is created.
 su - db2inst1 -c "db2 connect to ${DBNAME:-ibistest} && \
