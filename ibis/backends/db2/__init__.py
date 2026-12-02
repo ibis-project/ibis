@@ -528,22 +528,6 @@ class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoa
         with self._safe_raw_sql(f"TRUNCATE TABLE {full_name} IMMEDIATE"):
             pass
 
-    def _build_insert_from_table(
-        self, *, target: str, source, db: str | None = None, catalog: str | None = None
-    ):
-        # sqlglot can't parse Db2's labeled durations, such as (1) DAY, back,
-        # so build the INSERT from the compiled expression, not its SQL
-        quoted = self.compiler.quoted
-        columns = self._get_columns_to_insert(
-            target=target, source=source, db=db, catalog=catalog
-        )
-        return sge.insert(
-            self.compiler.to_sqlglot(source),
-            into=sg.table(target, db=db, catalog=catalog, quoted=quoted),
-            columns=[sg.to_identifier(col, quoted=quoted) for col in columns],
-            dialect=self.compiler.dialect,
-        )
-
     @staticmethod
     def _convert_dataframe_to_rows(df: pd.DataFrame) -> list[tuple]:
         """Convert DataFrame to list of tuples, replacing NaN/NaT/pd.NA with None.
