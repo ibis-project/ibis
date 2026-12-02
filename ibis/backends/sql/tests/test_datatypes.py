@@ -16,6 +16,8 @@ from ibis.backends.sql.datatypes import (
     SqlglotType,
 )
 
+pytestmark = pytest.mark.core
+
 
 def assert_dtype_roundtrip(ibis_type, sqlglot_expected=None):
     sqlglot_result = SqlglotType.from_ibis(ibis_type)
