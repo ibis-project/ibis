@@ -220,12 +220,18 @@ def test_casts_between_numbers_and_booleans(con):
     assert [x if x is None else float(x) for x in result["d"]] == [1.0, 0.0, None]
 
 
-def test_sql_accepts_current_date_special_register(con):
+def test_sql_accepts_special_registers(con):
     t = con.sql(
         "SELECT CURRENT DATE AS d, CURRENT TIMESTAMP AS ts FROM SYSIBM.SYSDUMMY1"
     )
     assert t.schema() == ibis.schema({"D": "!date", "TS": "!timestamp(6)"})
     assert len(t.execute()) == 1
+
+    registers = ("TIME", "SCHEMA", "USER", "SERVER", "TIMEZONE", "PATH")
+    columns = ", ".join(f"CURRENT {r} AS r_{r.lower()}" for r in registers)
+    result = con.sql(f"SELECT {columns} FROM SYSIBM.SYSDUMMY1").execute()
+    assert len(result) == 1
+    assert result["R_SCHEMA"].iloc[0].rstrip() == con.current_database
 
 
 def test_cast_timestamp_to_string(con):

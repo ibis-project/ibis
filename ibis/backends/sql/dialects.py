@@ -182,9 +182,21 @@ class Db2(Postgres):
     class Tokenizer(Postgres.Tokenizer):
         KEYWORDS = {
             **Postgres.Tokenizer.KEYWORDS,
-            # Db2 special registers are two words
+            # Db2 special registers are two words; Postgres reads the second word
+            # as an alias. The others pass through as written.
             "CURRENT DATE": TokenType.CURRENT_DATE,
             "CURRENT TIMESTAMP": TokenType.CURRENT_TIMESTAMP,
+            **dict.fromkeys(
+                (
+                    "CURRENT PATH",
+                    "CURRENT SCHEMA",
+                    "CURRENT SERVER",
+                    "CURRENT TIME",
+                    "CURRENT TIMEZONE",
+                    "CURRENT USER",
+                ),
+                TokenType.VAR,
+            ),
         }
 
     class Parser(Postgres.Parser):
