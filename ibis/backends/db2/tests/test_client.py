@@ -349,6 +349,38 @@ def test_select_without_from_uses_sysdummy():
             id="stddev_is_population",
         ),
         pytest.param(
+            "SELECT CASE WHEN VARIANCE(v) < 1.4 THEN 'population' ELSE 'sample' END "
+            'AS "r" FROM (VALUES (1), (2), (3), (4)) AS t(v)',
+            None,
+            [["population"]],
+            id="variance_is_population",
+        ),
+        pytest.param(
+            'SELECT RTRIM(CHAR(123)) AS "r" FROM SYSIBM.SYSDUMMY1',
+            None,
+            [["123"]],
+            id="char_of_number",
+        ),
+        pytest.param(
+            "SELECT INSERT('abcdef', 2, 3, 'X') AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["aXef"]],
+            id="insert_replaces_text",
+        ),
+        pytest.param(
+            "SELECT LAST_DAY(DATE('2024-02-10')) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[datetime.datetime(2024, 2, 29)]],
+            id="last_day_keeps_name",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN TO_NUMBER('0.1') + TO_NUMBER('0.2') = 0.3 "
+            "THEN 'exact' ELSE 'float' END AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["exact"]],
+            id="to_number_is_decimal",
+        ),
+        pytest.param(
             "SELECT DATE('2024-01-31') + 1 MONTH FROM SYSIBM.SYSDUMMY1",
             None,
             [[datetime.datetime(2024, 2, 29)]],

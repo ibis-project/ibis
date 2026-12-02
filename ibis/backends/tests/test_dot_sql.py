@@ -297,11 +297,6 @@ def test_con_dot_sql_transpile(backend, con, dialect, df):
 @pytest.mark.notyet(
     ["bigquery"], raises=GoogleBadRequest, reason="requires a qualified name"
 )
-@pytest.mark.notyet(
-    ["db2"],
-    raises=AssertionError,
-    reason="Db2's STDDEV is the population standard deviation",
-)
 def test_dot_sql_transpile_stddev(con, df):
     expr = con.sql(
         'SELECT STDDEV("double_col") AS "s" FROM "functional_alltypes" WHERE "id" < 5',

@@ -132,7 +132,11 @@ class Db2(Postgres):
                 "REGEXP_LIKE", e.this, e.expression, e.args.get("flag")
             ),
             sge.CurrentDate: lambda *_: "CURRENT DATE",
+            sge.CurrentTime: lambda *_: "CURRENT TIME",
             sge.CurrentTimestamp: lambda *_: "CURRENT TIMESTAMP",
+            # Db2's own STDDEV stays as written (see Parser.FUNCTIONS); this is the
+            # sample STDDEV that other dialects mean
+            sge.Stddev: rename_func("STDDEV_SAMP"),
             # CONCAT() takes exactly two arguments in Db2
             sge.Concat: lambda self, e: (
                 f"({' || '.join(map(self.sql, e.expressions))})"
@@ -212,16 +216,27 @@ class Db2(Postgres):
                     lambda args, name=name: sge.Anonymous(this=name, expressions=args)
                 )
                 for name in (
+                    "CHAR",
                     "CHARACTER_LENGTH",
                     "GENERATE_UUID",
+                    "INSERT",
                     "INSTR",
+                    "LAST_DAY",
                     "LOCATE",
                     "LOG10",
                     "LTRIM",
                     "RTRIM",
+                    "STDDEV",
                     "SUBSTR",
+                    "TO_NUMBER",
+                    "VARIANCE",
                 )
             },
+        }
+
+        # sqlglot parses CHAR() as CHR(); Db2's CHAR() converts to text
+        FUNCTION_PARSERS = {
+            k: v for k, v in Postgres.Parser.FUNCTION_PARSERS.items() if k != "CHAR"
         }
 
         def _parse_unary(self):
