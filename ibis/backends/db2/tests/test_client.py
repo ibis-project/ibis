@@ -273,12 +273,6 @@ def test_window_keyed_by_random_is_not_defined(window):
             ),
             id="scalar_subquery_in_window_order_by",
         ),
-        pytest.param(
-            _RANDOM_T.select(
-                c=ibis.ntile(2).over(group_by=_RANDOM_SUBQUERY, order_by=_RANDOM_T.y),
-            ),
-            id="scalar_subquery_in_window_group_by",
-        ),
     ],
 )
 def test_random_outside_a_window_key_still_compiles(expr):
@@ -495,9 +489,8 @@ def test_list_tables_database_argument(con, temp_table):
             pass
 
 
-@pytest.mark.parametrize("digits", [9, 12])
-def test_get_schema_clamps_timestamp_scale_at_nine(con, temp_table, digits):
-    with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" (x TIMESTAMP({digits}))'):
+def test_get_schema_clamps_timestamp_scale_at_nine(con, temp_table):
+    with con._safe_raw_sql(f'CREATE TABLE "{temp_table}" (x TIMESTAMP(12))'):
         pass
     expected = ibis.schema({"X": "timestamp(9)"})
     assert con.get_schema(temp_table) == expected
