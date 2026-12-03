@@ -50,8 +50,10 @@ def _init_sqlite3():
 
     import pandas as pd
 
+    from ibis.backends.sql.compilers.sqlite import format_temporal
+
     # required to support pandas Timestamp's from user input
-    sqlite3.register_adapter(pd.Timestamp, pd.Timestamp.isoformat)
+    sqlite3.register_adapter(pd.Timestamp, format_temporal)
     return sqlite3
 
 
