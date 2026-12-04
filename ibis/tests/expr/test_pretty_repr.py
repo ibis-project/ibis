@@ -159,22 +159,41 @@ def test_format_struct_column():
 
 
 def test_format_map_column():
+    from rich.console import Console
+
     dtype = dt.Map(dt.String(), dt.Int32())
-    values = [[("x", 1), ("y", 2.5)], None]
+    values = [[("x", 1), ("y", 2.5)], [], None]
     fmts, min_len, max_len = format_column(dtype, values)
-    assert str(fmts[1]) == null
+    assert str(fmts[2]) == null
     assert min_len == 20
     assert max_len is None
+
+    console = Console(width=80)
+    with console.capture() as capture:
+        for fmt in fmts:
+            console.print(fmt)
+    assert "{}" in capture.get()
 
 
 def test_format_map_column_with_unhashable_keys():
     # https://github.com/ibis-project/ibis/issues/8604
+    from rich.console import Console
+
     dtype = dt.Map(dt.Array(dt.int64), dt.string)
-    values = [[([1, 2], "a"), ([3], "b")], None]
+    values = [[([1, 2], "a"), ([3], "b")], [], None]
     fmts, min_len, max_len = format_column(dtype, values)
-    assert str(fmts[1]) == null
+    assert str(fmts[2]) == null
     assert min_len == 20
     assert max_len is None
+
+    # the empty map renders as [] like the other rows, not {}
+    console = Console(width=80)
+    with console.capture() as capture:
+        for fmt in fmts:
+            console.print(fmt)
+    rendered = capture.get()
+    assert "[]" in rendered
+    assert "{}" not in rendered
 
 
 def test_format_fully_null_column():

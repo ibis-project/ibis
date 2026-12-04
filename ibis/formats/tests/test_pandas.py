@@ -503,19 +503,30 @@ def test_schema_doesnt_match_input_columns():
 def test_convert_map_with_unhashable_keys():
     # https://github.com/ibis-project/ibis/issues/8604
     # maps with array keys cannot be dicts (lists are unhashable), so the
-    # (key, value) pairs are kept as a list
-    df = pd.DataFrame({"m": [[([1, 2], "a"), ([3], "b")], None]})
+    # (key, value) pairs are kept as a list; the empty map is an empty
+    # list too, so every row in the column has the same shape
+    df = pd.DataFrame({"m": [[([1, 2], "a"), ([3], "b")], [], None]})
     schema = sch.Schema({"m": dt.Map(dt.Array(dt.int64), dt.string)})
 
     result = PandasData.convert_table(df, schema)["m"].tolist()
 
-    assert result == [[([1, 2], "a"), ([3], "b")], None]
+    assert result == [[([1, 2], "a"), ([3], "b")], [], None]
+    assert all(isinstance(v, list) for v in result if v is not None)
+
+
+def test_convert_map_with_struct_keys():
+    df = pd.DataFrame({"m": [[({"x": 1}, "a")], [], None]})
+    schema = sch.Schema({"m": dt.Map(dt.Struct({"x": dt.int64}), dt.string)})
+
+    result = PandasData.convert_table(df, schema)["m"].tolist()
+
+    assert result == [[({"x": 1}, "a")], [], None]
 
 
 def test_convert_map_with_hashable_keys():
-    df = pd.DataFrame({"m": [[("x", 1), ("y", 2)], None]})
+    df = pd.DataFrame({"m": [[("x", 1), ("y", 2)], [], None]})
     schema = sch.Schema({"m": dt.Map(dt.string, dt.int64)})
 
     result = PandasData.convert_table(df, schema)["m"].tolist()
 
-    assert result == [{"x": 1, "y": 2}, None]
+    assert result == [{"x": 1, "y": 2}, {}, None]
