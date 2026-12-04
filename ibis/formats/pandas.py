@@ -424,15 +424,23 @@ class PandasData(DataMapper):
     def convert_Map_element(cls, dtype):
         convert_key = cls.get_element_converter(dtype.key_type)
         convert_value = cls.get_element_converter(dtype.value_type)
+        # Array, struct, map and JSON keys convert to unhashable Python
+        # objects, so maps with those key types are kept as (key, value)
+        # pairs. Decide from the key type so every row in the column,
+        # including empty maps, has the same shape.
+        unhashable_keys = isinstance(
+            dtype.key_type, (dt.Array, dt.Struct, dt.Map, dt.JSON)
+        )
 
         def convert(raw_row):
             if raw_row is None:
                 return raw_row
 
-            row = dict(raw_row)
-            return dict(
-                zip(map(convert_key, row.keys()), map(convert_value, row.values()))
-            )
+            pairs = raw_row.items() if isinstance(raw_row, dict) else raw_row
+            converted = [
+                (convert_key(key), convert_value(value)) for key, value in pairs
+            ]
+            return converted if unhashable_keys else dict(converted)
 
         return convert
 
