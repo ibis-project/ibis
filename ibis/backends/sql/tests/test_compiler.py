@@ -23,7 +23,7 @@ def test_window_with_row_number_compiles():
         .mutate(is_test=_.id.isin(_.id))
         .filter(~_.is_test)
     )
-    assert ibis.to_sql(expr)
+    assert ibis.to_sql(expr, dialect="duckdb")
 
 
 def test_transpile_join():
