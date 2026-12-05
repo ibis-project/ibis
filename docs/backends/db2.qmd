@@ -1,0 +1,123 @@
+# IBM Db2
+
+[https://www.ibm.com/products/db2](https://www.ibm.com/products/db2)
+
+![](https://img.shields.io/badge/memtables-fallback-yellow?style=flat-square) ![](https://img.shields.io/badge/inputs-Db2 tables-blue?style=flat-square) ![](https://img.shields.io/badge/outputs-Db2 tables | CSV | pandas | Parquet | PyArrow-orange?style=flat-square)
+
+## Install
+
+Install Ibis and dependencies for the Db2 backend:
+
+```{.bash}
+pip install 'ibis-framework[db2]'
+```
+
+`ibm_db` has no wheel for Linux on ARM (aarch64), so the `db2` extra skips it there and the Db2 backend can't be used on that platform.
+
+And connect:
+
+```{.python}
+import ibis
+
+con = ibis.db2.connect(database="SAMPLE")  # <1>
+```
+
+1. Adjust connection parameters as needed.
+
+## Connect
+
+### `ibis.db2.connect`
+
+```python
+con = ibis.db2.connect(
+    database="SAMPLE",
+    host="localhost",
+    port=50000,
+    user="db2inst1",
+    password="password",
+    schema="MYSCHEMA",
+)
+```
+
+::: {.callout-note}
+`ibis.db2.connect` is a thin wrapper around [`ibis.backends.db2.Backend.do_connect`](#ibis.backends.db2.Backend.do_connect).
+:::
+
+### Connection Parameters
+
+```{python}
+#| echo: false
+#| output: asis
+from _utils import render_do_connect
+
+render_do_connect("db2")
+```
+
+### `ibis.connect` URL format
+
+In addition to `ibis.db2.connect`, you can also connect to Db2 by
+passing a properly-formatted Db2 connection URL to `ibis.connect`:
+
+```python
+con = ibis.connect(f"db2://{user}:{password}@{host}:{port}/{database}")
+```
+
+### Connecting with SSL
+
+Ibis supports SSL/TLS connections to Db2 using the `ssl` and
+`ssl_server_certificate` parameters.
+
+You can use them in the explicit-parameters-style or in the URL-style
+connection APIs.
+
+#### Explicit
+
+```python
+con = ibis.db2.connect(
+    database=database,
+    host=host,
+    port=50001,
+    user=user,
+    password=password,
+    ssl=True,
+    ssl_server_certificate="/path/to/server.arm",
+)
+```
+
+#### URL
+
+```python
+con = ibis.connect(
+    f"db2://{user}:{password}@{host}:50001/{database}"
+    "?ssl=true&ssl_server_certificate=/path/to/server.arm"
+)
+```
+
+## Temporary tables require a USER TEMPORARY tablespace
+
+Ibis keeps in-memory data in Db2 temporary tables. This covers memtables, so
+`insert` and `create_table` from a pandas or PyArrow DataFrame, as well as
+`create_table(temp=True)`. Db2 needs a USER TEMPORARY tablespace for them, and a
+new database doesn't have one, so a database administrator has to create it once.
+Without it, `CREATE GLOBAL TEMPORARY TABLE` fails with `SQL0286N`.
+
+Ibis creates string and binary columns without a length as `VARCHAR(32672)` and
+`VARBINARY(32672)`. A table with such a column needs a tablespace with a 32K page
+size and a matching 32K bufferpool. One 32K tablespace is enough for every table.
+For example:
+
+```sql
+CREATE BUFFERPOOL IBIS_BP32K SIZE 250 PAGESIZE 32K;
+CREATE USER TEMPORARY TABLESPACE IBIS_TEMP_32K PAGESIZE 32K
+    MANAGED BY AUTOMATIC STORAGE BUFFERPOOL IBIS_BP32K;
+```
+
+Temporary tables are created with `ON COMMIT PRESERVE ROWS`, and the connection
+runs with autocommit enabled.
+
+```{python}
+#| echo: false
+BACKEND = "Db2"
+```
+
+{{< include ./_templates/api.qmd >}}

@@ -1,0 +1,613 @@
+"""IBM Db2 backend for Ibis."""
+
+from __future__ import annotations
+
+import contextlib
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote_plus
+
+import sqlglot as sg
+import sqlglot.expressions as sge
+
+import ibis
+import ibis.backends.sql.compilers as sc
+import ibis.common.exceptions as exc
+import ibis.expr.datatypes as dt
+import ibis.expr.operations as ops
+import ibis.expr.schema as sch
+import ibis.expr.types as ir
+from ibis import util
+from ibis.backends import CanListDatabase, HasCurrentDatabase, PyArrowExampleLoader
+from ibis.backends.db2.converter import Db2PandasData
+from ibis.backends.sql import SQLBackend
+from ibis.backends.sql.compilers.base import C
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+    from urllib.parse import ParseResult
+
+    import ibm_db_dbi
+    import pandas as pd
+    import pyarrow as pa
+
+
+def _temporary_properties():
+    # Db2 deletes the rows of a GLOBAL TEMPORARY table at every commit by default.
+    return [
+        sge.GlobalProperty(),
+        sge.TemporaryProperty(),
+        sge.OnCommitProperty(delete=False),
+    ]
+
+
+class Backend(SQLBackend, CanListDatabase, HasCurrentDatabase, PyArrowExampleLoader):
+    """IBM Db2 backend for Ibis."""
+
+    name = "db2"
+    compiler = sc.db2.compiler
+    supports_temporary_tables = True
+    supports_python_udfs = False
+
+    @property
+    def version(self) -> str:
+        with self._safe_raw_sql(
+            "SELECT SERVICE_LEVEL FROM SYSIBMADM.ENV_INST_INFO"
+        ) as cur:
+            [(version,)] = cur.fetchall()
+        return version
+
+    def do_connect(
+        self,
+        *,
+        database: str,
+        host: str = "localhost",
+        port: int = 50000,
+        user: str | None = None,
+        password: str | None = None,
+        schema: str | None = None,
+        ssl: bool = False,
+        ssl_server_certificate: str | Path | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Connect to a Db2 database.
+
+        Autocommit is turned on for the connection.
+
+        Parameters
+        ----------
+        database
+            Database name
+        host
+            Hostname of Db2 server
+        port
+            Port number
+        user
+            Username for authentication
+        password
+            Password for authentication. Db2 does not support ``;`` in a
+            password, so a value that contains it raises ``ValueError``.
+        schema
+            Default schema, set as ``CURRENTSCHEMA`` for the connection. A
+            mixed-case schema can't be selected this way; connect without
+            ``schema``, then run ``con.raw_sql('SET SCHEMA "MixedCase"')``.
+        ssl
+            Enable SSL/TLS encrypted connection. When ``True``, the connection
+            string includes ``SECURITY=SSL``.
+        ssl_server_certificate
+            Path to the server's SSL certificate (PEM or ARM format). Passed
+            as ``SSLServerCertificate=<path>`` in the connection string.
+        **kwargs
+            Additional IBM Db2 connection string key=value parameters. A key
+            that Ibis already sets, such as ``uid`` when ``user`` is given, or
+            that is repeated in another case, raises ``ValueError``.
+
+        Examples
+        --------
+        >>> import os
+        >>> import ibis
+        >>> host = os.environ.get("IBIS_TEST_DB2_HOST", "localhost")
+        >>> port = int(os.environ.get("IBIS_TEST_DB2_PORT", "50000"))
+        >>> user = os.environ.get("IBIS_TEST_DB2_USER", "db2inst1")
+        >>> password = os.environ.get("IBIS_TEST_DB2_PASSWORD", "ibistest")
+        >>> database = os.environ.get("IBIS_TEST_DB2_DATABASE", "ibistest")
+        >>> con = ibis.db2.connect(
+        ...     database=database, host=host, port=port, user=user, password=password
+        ... )
+        >>> con.list_tables()  # doctest: +ELLIPSIS
+        [...]
+        >>> t = con.table("functional_alltypes")
+        >>> t
+        DatabaseTable: functional_alltypes
+          id              int32
+          bool_col        int16
+          tinyint_col     int16
+          smallint_col    int16
+          int_col         int32
+          bigint_col      int64
+          float_col       float32
+          double_col      float64
+          date_string_col string(255)
+          string_col      string(255)
+          timestamp_col   timestamp(6)
+          year            int32
+          month           int32
+        """
+        import ibm_db_dbi
+
+        if password and ";" in password:
+            raise ValueError(
+                "The value of PWD contains ';', which the Db2 driver does not "
+                "support in a connection string"
+            )
+
+        conn_str_parts = [
+            f"DATABASE={database}",
+            f"HOSTNAME={host}",
+            f"PORT={port}",
+            "PROTOCOL=TCPIP",
+        ]
+
+        if user:
+            conn_str_parts.append(f"UID={user}")
+        if password:
+            conn_str_parts.append(f"PWD={password}")
+
+        if ssl:
+            conn_str_parts.append("SECURITY=SSL")
+            if ssl_server_certificate is not None:
+                conn_str_parts.append(
+                    f"SSLServerCertificate={Path(ssl_server_certificate)}"
+                )
+
+        if schema:
+            conn_str_parts.append(f"CURRENTSCHEMA={schema}")
+
+        keys_set = {part.split("=", 1)[0].upper() for part in conn_str_parts}
+        for key, value in kwargs.items():
+            if (upper := key.upper()) in keys_set:
+                raise ValueError(
+                    f"{key}= duplicates a connection setting Ibis already sets"
+                )
+            keys_set.add(upper)
+            conn_str_parts.append(f"{upper}={value}")
+
+        self.con = ibm_db_dbi.connect(";".join(conn_str_parts))
+        self._post_connect()
+
+    def _post_connect(self) -> None:
+        self.con.set_autocommit(True)
+
+    @util.experimental
+    @classmethod
+    def from_connection(cls, con: ibm_db_dbi.Connection, /) -> Backend:
+        """Create an Ibis client from an existing connection to a Db2 database.
+
+        Parameters
+        ----------
+        con
+            An existing `ibm_db_dbi` connection. Autocommit is turned on for
+            it, because Ibis expects every statement to take effect
+            immediately.
+        """
+        new_backend = cls()
+        new_backend._can_reconnect = False
+        new_backend.con = con
+        new_backend._post_connect()
+        return new_backend
+
+    def _convert_kwargs(self, kwargs):
+        with contextlib.suppress(KeyError):
+            kwargs["ssl"] = str(kwargs["ssl"]).lower() in ("1", "true", "yes")
+
+    def _from_url(self, url: ParseResult, **kwarg_overrides):
+        kwargs = {}
+        database, *schema = url.path[1:].split("/", 1)
+        if url.username:
+            kwargs["user"] = url.username
+        if url.password:
+            kwargs["password"] = unquote_plus(url.password)
+        if url.hostname:
+            kwargs["host"] = url.hostname
+        if database:
+            kwargs["database"] = database
+        if url.port:
+            kwargs["port"] = url.port
+        if schema:
+            kwargs["schema"] = schema[0]
+
+        # `ibis.connect` passes the URL query string in `kwarg_overrides`.
+        kwargs.update(kwarg_overrides)
+        self._convert_kwargs(kwargs)
+        return self.connect(**kwargs)
+
+    @contextlib.contextmanager
+    def _safe_raw_sql(self, *args, **kwargs):
+        with contextlib.closing(self.raw_sql(*args, **kwargs)) as cursor:
+            yield cursor
+
+    def raw_sql(self, query: str | sg.Expression, **kwargs: Any) -> Any:
+        """Execute a raw SQL query.
+
+        Parameters
+        ----------
+        query
+            SQL query to execute
+        **kwargs
+            Additional parameters
+
+        Returns
+        -------
+        Any
+            Query results (cursor)
+        """
+        if isinstance(query, sg.exp.Expression):
+            query = query.sql(dialect=self.compiler.dialect)
+
+        # Don't use context manager as it closes the cursor
+        cursor = self.con.cursor()
+        try:
+            cursor.execute(query, **kwargs)
+        except Exception:
+            cursor.close()
+            raise
+        else:
+            return cursor
+
+    def _fetch_from_cursor(self, cursor, schema: sch.Schema) -> pd.DataFrame:
+        import pandas as pd
+
+        # coerce_float=False keeps Decimal values exact.
+        df = pd.DataFrame.from_records(
+            cursor.fetchall(), columns=schema.names, coerce_float=False
+        )
+        return Db2PandasData.convert_table(df, schema)
+
+    def _cursor_batches(
+        self,
+        expr: ir.Expr,
+        params: Mapping[ir.Scalar, Any] | None = None,
+        limit: int | str | None = None,
+        chunk_size: int = 1 << 20,
+    ) -> Iterable[list]:
+        # The driver returns Decimal for `int * 1.5` and 0/1 for booleans,
+        # which pyarrow rejects; normalize each value to its Ibis type.
+        self._run_pre_execute_hooks(expr)
+        dtypes = expr.as_table().schema().values()
+        with self._safe_raw_sql(
+            self.compile(expr, limit=limit, params=params)
+        ) as cursor:
+            while batch := cursor.fetchmany(chunk_size):
+                yield (tuple(map(dt.normalize, dtypes, row)) for row in batch)
+
+    def list_tables(
+        self, *, like: str | None = None, database: tuple[str, str] | str | None = None
+    ) -> list[str]:
+        table_loc = self._to_sqlglot_table(database)
+        catalog, db = self._to_catalog_db_tuple(table_loc)
+        if catalog is not None:
+            raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
+
+        query = (
+            sg.select(C.TABNAME)
+            .from_(sg.table("TABLES", db="SYSCAT"))
+            .where(
+                C.TABSCHEMA.eq(
+                    self.compiler.f.coalesce(
+                        sge.convert(db), sge.Var(this="CURRENT SCHEMA")
+                    )
+                ),
+                C.TYPE.isin("T", "V", "G"),
+            )
+        )
+
+        with self._safe_raw_sql(query) as cursor:
+            tables = [row[0] for row in cursor.fetchall()]
+
+        return self._filter_with_like(tables, like)
+
+    def list_databases(
+        self, *, like: str | None = None, catalog: str | None = None
+    ) -> list[str]:
+        if catalog is not None:
+            raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
+
+        query = """
+            SELECT RTRIM(SCHEMANAME)
+            FROM SYSCAT.SCHEMATA
+        """
+
+        with self._safe_raw_sql(query) as cursor:
+            databases = [row[0] for row in cursor.fetchall()]
+
+        return self._filter_with_like(databases, like)
+
+    def get_schema(
+        self,
+        table_name: str,
+        *,
+        catalog: str | None = None,
+        database: str | None = None,
+    ) -> sch.Schema:
+        """Get the schema of a table.
+
+        Parameters
+        ----------
+        table_name
+            Name of the table
+        catalog
+            Catalog name (unused in Db2)
+        database
+            Schema name
+
+        Returns
+        -------
+        sch.Schema
+            Table schema
+        """
+        query = """
+            SELECT COLNAME, TYPENAME, LENGTH, SCALE, NULLS, CODEPAGE
+            FROM SYSCAT.COLUMNS
+            WHERE TABNAME = ?
+            AND TABSCHEMA = COALESCE(?, CURRENT SCHEMA)
+            ORDER BY COLNO
+        """
+
+        with self._safe_raw_sql(query, parameters=(table_name, database)) as cursor:
+            rows = cursor.fetchall()
+
+        if not rows:
+            raise exc.TableNotFound(table_name)
+
+        type_mapper = self.compiler.type_mapper
+        fields = {}
+        for col_name, type_name, length, scale, nulls, codepage in rows:
+            if type_name in ("DECIMAL", "NUMERIC"):
+                type_str = f"{type_name}({length},{scale})"
+            elif type_name == "TIMESTAMP":
+                type_str = f"TIMESTAMP({scale})"
+            elif type_name in ("VARCHAR", "CHARACTER", "VARBINARY"):
+                type_str = f"{type_name}({length})"
+            else:
+                type_str = type_name
+
+            if type_name in ("VARCHAR", "CHARACTER", "LONG VARCHAR") and codepage == 0:
+                # FOR BIT DATA columns have codepage 0 and the driver returns bytes
+                ibis_type = dt.Binary(nullable=(nulls == "Y"))
+            else:
+                ibis_type = type_mapper.from_string(type_str, nullable=(nulls == "Y"))
+            fields[col_name] = ibis_type
+
+        return sch.Schema(fields)
+
+    @property
+    def current_database(self) -> str:
+        with self._safe_raw_sql("VALUES RTRIM(CURRENT SCHEMA)") as cursor:
+            [(database,)] = cursor.fetchall()
+        return database
+
+    def create_table(
+        self,
+        name: str,
+        /,
+        obj: ir.Table | pd.DataFrame | pa.Table | None = None,
+        *,
+        schema: sch.SchemaLike | None = None,
+        database: str | None = None,
+        temp: bool = False,
+        overwrite: bool = False,
+    ) -> ir.Table:
+        """Create a table.
+
+        Parameters
+        ----------
+        name
+            Name of the new table.
+        obj
+            An Ibis table expression, pandas DataFrame or PyArrow table that
+            is used to populate the new table.
+        schema
+            The schema for the new table. Only one of `schema` or `obj` is
+            required.
+        database
+            Name of the schema in which to create the table.
+        temp
+            Create a `GLOBAL TEMPORARY` table. Its rows are kept until the
+            end of the session and it needs a `USER TEMPORARY` tablespace.
+        overwrite
+            Replace the table if it exists.
+
+        Returns
+        -------
+        Table
+            The table that was just created
+        """
+        if obj is None and schema is None:
+            raise ValueError("Either `obj` or `schema` must be specified")
+        if schema is not None:
+            schema = ibis.schema(schema)
+
+        properties = _temporary_properties() if temp else []
+
+        if obj is not None:
+            table = (
+                obj if isinstance(obj, ir.Expr) else ibis.memtable(obj, schema=schema)
+            )
+            self._run_pre_execute_hooks(table)
+            query = self.compiler.to_sqlglot(table)
+            column_defs = (schema or table.schema()).to_sqlglot_column_defs(
+                self.dialect
+            )
+        else:
+            query = None
+            column_defs = schema.to_sqlglot_column_defs(self.dialect)
+
+        quoted = self.compiler.quoted
+        staging = util.gen_name(f"{self.name}_table") if overwrite else name
+        staging_table = sg.table(staging, db=database, quoted=quoted)
+
+        def create(table_name):
+            with self._safe_raw_sql(
+                sge.Create(
+                    kind="TABLE",
+                    this=sge.Schema(this=table_name, expressions=column_defs),
+                    properties=sge.Properties(expressions=properties),
+                )
+            ):
+                pass
+
+        create(staging_table)
+        if query is not None:
+            with self._safe_raw_sql(sge.Insert(this=staging_table, expression=query)):
+                pass
+
+        if overwrite:
+            self.drop_table(name, database=database, force=True)
+            final_table = sg.table(name, db=database, quoted=quoted)
+            if temp:
+                # Db2 cannot rename a temporary table (SQL0526N).
+                create(final_table)
+                with self._safe_raw_sql(
+                    sge.Insert(
+                        this=final_table,
+                        expression=sg.select(sge.Star()).from_(staging_table),
+                    )
+                ):
+                    pass
+                self.drop_table(staging, database=database, force=True)
+            else:
+                new_name = sg.to_identifier(name, quoted=quoted).sql(self.dialect)
+                with self._safe_raw_sql(
+                    f"RENAME TABLE {staging_table.sql(self.dialect)} TO {new_name}"
+                ):
+                    pass
+
+        if schema is None:
+            return self.table(name, database=database)
+
+        return ops.DatabaseTable(
+            name, schema=schema, source=self, namespace=ops.Namespace(database=database)
+        ).to_expr()
+
+    def drop_view(
+        self,
+        name: str,
+        /,
+        *,
+        database: str | None = None,
+        force: bool = False,
+    ) -> None:
+        table_loc = self._to_sqlglot_table(database)
+        catalog, db = self._to_catalog_db_tuple(table_loc)
+        if catalog is not None:
+            raise exc.UnsupportedArgumentError("No cross-catalog schema access in Db2")
+
+        if force:
+            with self._safe_raw_sql(
+                "SELECT 1 FROM SYSCAT.VIEWS WHERE VIEWNAME = ?"
+                " AND VIEWSCHEMA = COALESCE(?, CURRENT SCHEMA)",
+                parameters=(name, db),
+            ) as cursor:
+                if cursor.fetchone() is None:
+                    return
+
+        full_name = sg.table(name, db=db, quoted=self.compiler.quoted).sql(self.dialect)
+        with self._safe_raw_sql(f"DROP VIEW {full_name}"):
+            pass
+
+    def truncate_table(
+        self, name: str, /, *, database: str | tuple[str, str] | None = None
+    ) -> None:
+        table_loc = self._to_sqlglot_table(database)
+        catalog, db = self._to_catalog_db_tuple(table_loc)
+        full_name = sg.table(
+            name, db=db, catalog=catalog, quoted=self.compiler.quoted
+        ).sql(self.dialect)
+        # Db2 does not accept a bare TRUNCATE TABLE; IMMEDIATE is required, and
+        # it must be the first statement in its unit of work.
+        with self._safe_raw_sql(f"TRUNCATE TABLE {full_name} IMMEDIATE"):
+            pass
+
+    @staticmethod
+    def _convert_dataframe_to_rows(df: pd.DataFrame) -> list[tuple]:
+        """Convert DataFrame to list of tuples, replacing NaN/NaT/pd.NA with None.
+
+        This is necessary because Db2's ibm_db_dbi driver expects SQL NULL values
+        to be represented as Python None.
+        """
+        import pandas as pd
+
+        df = df.astype(object).where(pd.notnull(df), None)
+        return list(df.itertuples(index=False, name=None))
+
+    def _get_schema_using_query(self, query: str) -> sch.Schema:
+        import ibm_db
+        import ibm_db_dbi
+
+        query = query.rstrip(" \t\r\n;")
+        try:
+            stmt = ibm_db.prepare(
+                self.con.conn_handler,
+                query,
+                {ibm_db.SQL_ATTR_DEFERRED_PREPARE: 0},
+            )
+        except Exception as e:
+            raise ibm_db_dbi.ProgrammingError(str(e)) from e
+        try:
+            names = [ibm_db.field_name(stmt, i) for i in range(ibm_db.num_fields(stmt))]
+        finally:
+            ibm_db.free_stmt(stmt)
+
+        if duplicates := sorted({name for name in names if names.count(name) > 1}):
+            raise exc.IntegrityError(
+                f"Duplicate column name(s) in the query result: {duplicates}. "
+                "Give each column an explicit alias with AS, or pass `schema=` "
+                "to `sql()`."
+            )
+
+        view_name = util.gen_name("db2_metadata")
+        view = sg.table(view_name, quoted=self.compiler.quoted).sql(self.dialect)
+        columns = ", ".join(f'"c{i}"' for i in range(len(names)))
+
+        # Db2 views need named columns and can't end in ORDER BY
+        with self._safe_raw_sql(
+            f"CREATE VIEW {view} ({columns}) AS SELECT * FROM ({query})"  # noqa: S608
+        ):
+            pass
+        try:
+            types = self.get_schema(view_name).types
+        finally:
+            with self._safe_raw_sql(f"DROP VIEW {view}"):
+                pass
+        return sch.Schema(dict(zip(names, types)))
+
+    def _register_in_memory_table(self, op: ops.InMemoryTable) -> None:
+        schema = op.schema
+        if null_columns := schema.null_fields:
+            raise exc.IbisTypeError(
+                f"{self.name} cannot yet reliably handle `null` typed columns; "
+                f"got null typed columns: {null_columns}"
+            )
+
+        name = op.name
+        create_stmt = sge.Create(
+            kind="TABLE",
+            this=sge.Schema(
+                this=sg.to_identifier(name, quoted=self.compiler.quoted),
+                expressions=schema.to_sqlglot_column_defs(self.dialect),
+            ),
+            properties=sge.Properties(expressions=_temporary_properties()),
+        )
+        insert_stmt = self._build_insert_template(name, schema=schema, columns=True)
+
+        data = op.data.to_frame()
+        with self._safe_raw_sql(create_stmt):
+            pass
+        cursor = self.con.cursor()
+        try:
+            for start, end in util.chunks(len(data), chunk_size=1000):
+                cursor.executemany(
+                    insert_stmt, self._convert_dataframe_to_rows(data.iloc[start:end])
+                )
+        finally:
+            cursor.close()
