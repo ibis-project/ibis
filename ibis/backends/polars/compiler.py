@@ -733,10 +733,38 @@ def sign(op, **kw):
     return arg.sign().cast(typ)
 
 
+def _widen_pow_literal(arg, translated, output_dtype, *, base):
+    """Cast a narrow numeric literal before Polars ``pow``.
+
+    Ibis infers the smallest integer type that fits a literal (``2`` is
+    int8). Polars evaluates ``pow`` in the base dtype and wraps on overflow,
+    so ``2 ** 8`` is ``0``. Widen those literals to int64, and to float64 when
+    that matches the expression's result dtype.
+    """
+    if not isinstance(arg, ops.Literal):
+        return translated
+
+    dtype = arg.dtype
+    if dtype.is_integer() and dtype.nbytes < 8:
+        # Integer powers are float64. Compute a literal base in that dtype so
+        # results that do not fit in int64 (``2 ** 63``) are preserved. Do not
+        # do that when the result is float32: pandas would cast the float64
+        # value back and warn if it does not fit.
+        target = dt.float64 if base and output_dtype.is_float64() else dt.int64
+    elif dtype.is_floating() and dtype.nbytes < 8 and output_dtype.is_float64():
+        target = dt.float64
+    else:
+        return translated
+    return translated.cast(PolarsType.from_ibis(target))
+
+
 @translate.register(ops.Power)
 def power(op, **kw):
-    left = translate(op.left, **kw)
-    right = translate(op.right, **kw)
+    # https://github.com/ibis-project/ibis/issues/11740
+    left = _widen_pow_literal(op.left, translate(op.left, **kw), op.dtype, base=True)
+    right = _widen_pow_literal(
+        op.right, translate(op.right, **kw), op.dtype, base=False
+    )
     return left.pow(right)
 
 
