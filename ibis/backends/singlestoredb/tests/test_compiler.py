@@ -558,16 +558,17 @@ def test_builtin_udf_with_database_keeps_case():
 @pytest.mark.parametrize(
     ("make_expr", "expected"),
     [
-        param(lambda a: a.length(), "JSON_LENGTH(`t0`.`{col}`)", id="length"),
+        param(lambda a: a.length(), ["JSON_LENGTH(`t0`.`{col}`)"], id="length"),
         param(
             lambda a: a[-1],
-            "JSON_EXTRACT_JSON(`t0`.`{col}`, CASE WHEN -1 < 0 "
-            "THEN JSON_LENGTH(`t0`.`{col}`) + -1 ELSE -1 END)",
+            # sqlglot renders the negative-index conditional as either
+            # CASE WHEN ... END or IF(...) depending on version
+            ["JSON_EXTRACT_JSON(`t0`.`{col}`, ", "JSON_LENGTH(`t0`.`{col}`) + -1"],
             id="index",
         ),
         param(
             lambda a: a.contains(1.0),
-            "JSON_ARRAY_CONTAINS_DOUBLE(`t0`.`{col}`, 1.0)",
+            ["JSON_ARRAY_CONTAINS_DOUBLE(`t0`.`{col}`, 1.0)"],
             id="contains",
         ),
     ],
@@ -577,7 +578,8 @@ def test_array_ops_use_json_functions(make_expr, expected, col):
     """Arrays are JSON arrays, including fixed-length arrays read from VECTOR."""
     t = ibis.table({"a": "array<float64>", "v": "array<float32, 3>"}, name="t")
     sql = ibis.to_sql(make_expr(t[col]), dialect="singlestoredb")
-    assert expected.format(col=col) in sql
+    for fragment in expected:
+        assert fragment.format(col=col) in sql
 
 
 @pytest.mark.parametrize(
