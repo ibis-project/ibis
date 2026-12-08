@@ -1242,6 +1242,22 @@ def test_integer_truediv(con):
     assert result == 0.5
 
 
+def test_integer_truediv_reused_column(backend, alltypes, df):
+    # The dividend is also selected on its own, so the compiled query shares
+    # one sqlglot node between both uses; casting the dividend to a float
+    # during SQL generation must not touch the other use.
+    expr = alltypes.select("id", r=alltypes.int_col / 2, int_col=alltypes.int_col)
+    # sort client-side: Druid can't order a table by a non-time column
+    result = expr.execute().sort_values("id").reset_index(drop=True)
+    expected = (
+        df[["id", "int_col"]]
+        .assign(r=df.int_col / 2)
+        .sort_values("id")
+        .reset_index(drop=True)[["id", "r", "int_col"]]
+    )
+    backend.assert_frame_equal(result, expected, check_dtype=False)
+
+
 def test_mod(backend, alltypes, df):
     expr = operator.mod(alltypes.smallint_col, alltypes.smallint_col + 1).name("tmp")
 
