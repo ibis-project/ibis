@@ -378,3 +378,36 @@ def test_rank_no_window_frame(snapshot):
     sql = ibis.to_sql(expr, dialect="mssql")
 
     snapshot.assert_match(sql, "out.sql")
+
+
+@pytest.mark.parametrize("fuse_selects", [True, False], ids=["fused", "subqueries"])
+def test_nested_boolean_mutate(con, monkeypatch, fuse_selects):
+    monkeypatch.setattr(ibis.options.sql, "fuse_selects", fuse_selects)
+    t = con.sql("SELECT * FROM (VALUES (1, -1), (2, 1), (3, NULL)) AS v(id, x)")
+    flags = t.mutate(missing=t.x.isnull() & False, positive=t.x > 0)
+    filled = flags.mutate(good=flags.positive.notnull().ifelse(flags.positive, False))
+    result = filled.select(
+        "id",
+        good=filled.missing | filled.good,
+        was_null=filled.positive.isnull(),
+    )
+
+    assert sorted(result.execute().itertuples(index=False, name=None)) == [
+        (1, False, False),
+        (2, True, False),
+        (3, False, True),
+    ]
+
+
+def test_volatile_predicate_operand(con):
+    t = con.sql("SELECT * FROM (VALUES (1), (2)) AS v(id)")
+    flags = t.mutate(coin=ibis.random() > 0.5)
+    with pytest.raises(com.UnsupportedOperationError, match="volatile operand"):
+        ibis.to_sql(flags.select(missing=flags.coin.isnull()), dialect="mssql")
+
+    draws = t.mutate(draw=ibis.random())
+    flags = draws.mutate(coin=draws.draw > 0.5)
+    assert flags.select(missing=flags.coin.isnull()).execute().missing.tolist() == [
+        False,
+        False,
+    ]
