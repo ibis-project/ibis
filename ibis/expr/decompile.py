@@ -193,7 +193,8 @@ def distinct(op, parent):
 
 @translate.register(ops.DropColumns)
 def drop(op, parent, columns_to_drop):
-    return f"{parent}.drop({_inline(map(repr, columns_to_drop))})"
+    names = [name for name in op.parent.schema.names if name in columns_to_drop]
+    return f"{parent}.drop({_inline(map(repr, names))})"
 
 
 @translate.register(ops.SelfReference)
