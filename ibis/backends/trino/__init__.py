@@ -196,13 +196,13 @@ class Backend(
 
     @property
     def current_catalog(self) -> str:
-        with self._safe_raw_sql(sg.select(C.current_catalog)) as cur:
+        with self._safe_raw_sql(sg.select(self.compiler.v.current_catalog)) as cur:
             [(database,)] = cur.fetchall()
         return database
 
     @property
     def current_database(self) -> str:
-        with self._safe_raw_sql(sg.select(C.current_schema)) as cur:
+        with self._safe_raw_sql(sg.select(self.compiler.v.current_schema)) as cur:
             [(schema,)] = cur.fetchall()
         return schema
 
