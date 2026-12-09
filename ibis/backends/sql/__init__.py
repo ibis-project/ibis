@@ -14,7 +14,6 @@ import ibis.expr.schema as sch
 import ibis.expr.types as ir
 from ibis import util
 from ibis.backends import BaseBackend
-from ibis.backends.sql.compilers._compat import Drop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -267,6 +266,8 @@ class SQLBackend(BaseBackend):
         force
             If `True`, do not raise an error if the view does not exist.
         """
+        from ibis.backends.sql.compilers._compat import Drop
+
         table_loc = self._to_sqlglot_table(database)
         catalog, db = self._to_catalog_db_tuple(table_loc)
 
@@ -337,6 +338,8 @@ class SQLBackend(BaseBackend):
         force
             If `True`, do not raise an error if the table does not exist.
         """
+        from ibis.backends.sql.compilers._compat import Drop
+
         table_loc = self._to_sqlglot_table(database)
         catalog, db = self._to_catalog_db_tuple(table_loc)
 
@@ -824,6 +827,8 @@ class SQLBackend(BaseBackend):
         )
 
     def _make_memtable_finalizer(self, name: str) -> Callable[..., None]:
+        from ibis.backends.sql.compilers._compat import Drop
+
         this = sg.table(name, quoted=self.compiler.quoted)
         drop_stmt = Drop(kind="TABLE", this=this, exists=True)
         drop_sql = drop_stmt.sql(self.dialect)
