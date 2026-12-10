@@ -2050,9 +2050,23 @@ def test_pivot_longer_expr_names_are_comparable():
     assert p1.union(p2).schema() == p1.schema()
 
 
-def test_pivot_longer_stale_pivot_column_reference():
-    t = ibis.table(dict(k="string", value="int64", other="int64"), name="t")
-    expr = t.pivot_longer(["value", "other"])
+@pytest.mark.parametrize(
+    ("pivot_cols", "schema"),
+    [
+        param(
+            ["value", "other"],
+            dict(k="string", x="int64", name="string", value="int64"),
+            id="pivoted",
+        ),
+        param(
+            ["x", "other"], dict(k="string", value="int64", name="string"), id="kept"
+        ),
+    ],
+)
+def test_pivot_longer_stale_column_reference(pivot_cols, schema):
+    t = ibis.table(dict(k="string", value="int64", x="int64", other="int64"), name="t")
+    expr = t.pivot_longer(pivot_cols)
+    assert expr.schema() == ibis.schema(schema)
     with pytest.raises(IntegrityError):
         expr.filter(t.value > 0)
 

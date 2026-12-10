@@ -535,7 +535,11 @@ class PivotLonger(Relation):
     @attribute
     def values(self):
         return FrozenOrderedDict(
-            {k: v for k, v in self.parent.fields.items() if k not in self.pivot_columns}
+            {
+                k: v
+                for k, v in self.parent.fields.items()
+                if k not in {*self.pivot_columns, *self.names_to, self.values_to}
+            }
         )
 
     def __init__(
@@ -564,7 +568,12 @@ class PivotLonger(Relation):
 
     @attribute
     def schema(self):
-        fields = {k: v.dtype for k, v in self.values.items()}
+        # a new column with the same name as a kept column takes its position
+        fields = {
+            k: v.dtype
+            for k, v in self.parent.fields.items()
+            if k not in self.pivot_columns
+        }
         for i, name in enumerate(self.names_to):
             fields[name] = dt.highest_precedence(
                 names[i].dtype for names in self.names.values()

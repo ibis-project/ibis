@@ -771,6 +771,8 @@ def test_pivot_longer_casts_mismatched_types(snapshot):
         ),
         param(["value", "wk2"], {}, id="values_to_collides"),
         param(["wk1", "name"], {}, id="names_to_collides"),
+        param(["wk1", "wk2"], dict(names_to="k"), id="names_to_collides_with_kept"),
+        param(["wk1", "wk2"], dict(values_to="k"), id="values_to_collides_with_kept"),
     ],
 )
 def test_pivot_longer_falls_back(columns, kwargs):

@@ -109,10 +109,10 @@ def _force_quote_table(table: sge.Table) -> sge.Table:
 def _can_unpivot(op: ops.PivotLonger) -> bool:
     # UNPIVOT produces exactly one name column, its aliases must be all string
     # or all INT64 literals, and its output columns can't reuse the name of an
-    # unpivoted column.
+    # input column.
     if len(op.names_to) != 1:
         return False
-    if {*op.names_to, op.values_to} & set(op.pivot_columns):
+    if {*op.names_to, op.values_to} & set(op.parent.schema.names):
         return False
     names = [name for (name,) in op.names.values()]
     if not all(isinstance(name, ops.Literal) for name in names):
