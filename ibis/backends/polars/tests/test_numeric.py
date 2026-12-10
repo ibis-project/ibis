@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pandas.testing as tm
+import polars as pl
 import pytest
 
 import ibis
@@ -92,3 +93,57 @@ def test_pow_literal_base_matches_column_base():
         }
     )
     tm.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "exponent"),
+    [
+        pytest.param("int8", 8, id="int8"),
+        pytest.param("int16", 16, id="int16"),
+        pytest.param("int32", 40, id="int32"),
+        pytest.param("int64", 63, id="int64"),
+        pytest.param("uint8", 8, id="uint8"),
+    ],
+)
+def test_pow_integer_column_base(dtype, exponent):
+    # A narrow integer column wraps in Polars pow the same way a narrow
+    # literal does. The exponent is large enough that the power does not fit
+    # in the base dtype. Both a literal exponent and a column exponent must
+    # return the float64 value.
+    pl_dtype = {
+        "int8": pl.Int8,
+        "int16": pl.Int16,
+        "int32": pl.Int32,
+        "int64": pl.Int64,
+        "uint8": pl.UInt8,
+    }[dtype]
+    expected = float(2**exponent)
+    t = ibis.memtable(
+        pl.DataFrame(
+            {
+                "b": pl.Series([2], dtype=pl_dtype),
+                "e": pl.Series([exponent], dtype=pl_dtype),
+            }
+        )
+    )
+    assert t.b.type() == ibis.dtype(dtype)
+    assert t.b.pow(exponent).type().is_float64()
+    assert t.b.pow(t.e).type().is_float64()
+
+    con = _polars()
+    assert con.execute(t.b.pow(exponent)).tolist() == [expected]
+    assert con.execute(t.b.pow(t.e)).tolist() == [expected]
+
+
+def test_pow_integer_column_negative_exponent():
+    t = ibis.memtable(
+        pl.DataFrame(
+            {
+                "b": pl.Series([2], dtype=pl.Int8),
+                "e": pl.Series([-1], dtype=pl.Int8),
+            }
+        )
+    )
+    con = _polars()
+    assert con.execute(t.b.pow(-1)).tolist() == [0.5]
+    assert con.execute(t.b.pow(t.e)).tolist() == [0.5]
