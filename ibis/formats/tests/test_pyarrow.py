@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import hypothesis as h
 import hypothesis.strategies as st
 import pytest
@@ -37,6 +39,7 @@ roundtripable_types = st.deferred(
         | past.integer_types
         | past.floating_types
         | past.duration_types
+        | past.interval_types
         | past.string_type
         | past.binary_type
         | past.timestamp_types
@@ -91,9 +94,119 @@ def test_timestamp_no_scale(timezone, nullable):
     assert dtype.to_pyarrow() == pa.timestamp("us", tz=timezone)
 
 
-def test_month_day_nano_type_unsupported():
-    with pytest.raises(ValueError, match="Arrow interval type is not supported"):
-        PyArrowType.to_ibis(pa.month_day_nano_interval())
+def test_month_day_nano_type_roundtrip():
+    assert_dtype_roundtrip(
+        pa.month_day_nano_interval(), dt.Interval("D", nullable=False)
+    )
+
+
+def test_month_day_nano_column_to_duration():
+    from ibis.formats.pyarrow import PyArrowData
+
+    column = pa.chunked_array(
+        [
+            pa.array(
+                [(0, 1, 0), None, (0, -1, 1_000_000)],
+                type=pa.month_day_nano_interval(),
+            )
+        ]
+    )
+    result = PyArrowData.convert_column(column, dt.Interval("us"))
+    assert result.type == pa.duration("us")
+    assert result.to_pylist() == [
+        timedelta(days=1),
+        None,
+        timedelta(days=-1, microseconds=1000),
+    ]
+
+
+def test_month_day_nano_sliced_column_to_duration():
+    from ibis.formats.pyarrow import PyArrowData
+
+    column = pa.array(
+        [(0, 0, 0), (0, 1, 0), None], type=pa.month_day_nano_interval()
+    ).slice(1)
+    result = PyArrowData.convert_column(column, dt.Interval("ns"))
+    assert result.type == pa.duration("ns")
+    assert result.to_pylist() == [timedelta(days=1), None]
+
+
+def test_month_day_nano_with_months_to_duration_raises():
+    from ibis.formats.pyarrow import PyArrowData
+
+    column = pa.chunked_array(
+        [pa.array([(1, 0, 0)], type=pa.month_day_nano_interval())]
+    )
+    with pytest.raises(ValueError, match="month"):
+        PyArrowData.convert_column(column, dt.Interval("us"))
+
+
+def test_month_day_nano_to_duration_precision_raises():
+    from ibis.formats.pyarrow import PyArrowData
+
+    column = pa.chunked_array(
+        [pa.array([(0, 0, 1)], type=pa.month_day_nano_interval())]
+    )
+    with pytest.raises(ValueError, match="would lose precision"):
+        PyArrowData.convert_column(column, dt.Interval("us"))
+
+
+def test_duration_column_to_month_day_nano():
+    from ibis.formats.pyarrow import PyArrowData
+
+    column = pa.chunked_array(
+        [pa.array([timedelta(days=1, seconds=2), None], type=pa.duration("us"))]
+    )
+    result = PyArrowData.convert_column(column, dt.Interval("D"))
+    assert result.type == pa.month_day_nano_interval()
+    assert result.to_pylist() == [pa.MonthDayNano([0, 1, 2_000_000_000]), None]
+
+
+def test_month_day_nano_scalar_to_duration():
+    from ibis.formats.pyarrow import PyArrowData
+
+    scalar = pa.scalar(pa.MonthDayNano([0, 1, 0]), type=pa.month_day_nano_interval())
+    result = PyArrowData.convert_scalar(scalar, dt.Interval("us"))
+    assert result.type == pa.duration("us")
+    assert result.as_py() == timedelta(days=1)
+
+
+def test_duration_scalar_to_month_day_nano():
+    from ibis.formats.pyarrow import PyArrowData
+
+    scalar = pa.scalar(timedelta(days=1), type=pa.duration("us"))
+    result = PyArrowData.convert_scalar(scalar, dt.Interval("D"))
+    assert result.type == pa.month_day_nano_interval()
+    assert result.as_py() == pa.MonthDayNano([0, 1, 0])
+
+
+def test_memtable_month_day_nano_roundtrip():
+    pytest.importorskip("duckdb")
+
+    table = pa.table(
+        {
+            "mdn": [pa.MonthDayNano([0, 1, 0])],
+            "dur": [timedelta(days=1)],
+        }
+    )
+    expr = ibis.memtable(table)
+    schema = expr.schema()
+    assert schema["mdn"] == dt.Interval("D")
+    assert schema["dur"] == dt.Interval("us")
+
+    result = expr.to_pyarrow()
+    assert result.schema == table.schema
+    assert result.to_pylist() == table.to_pylist()
+    assert expr["dur"].to_pyarrow().to_pylist() == [timedelta(days=1)]
+    assert expr["dur"].to_list() == [timedelta(days=1)]
+
+
+def test_interval_scalar_to_pyarrow_duration_unit():
+    pytest.importorskip("duckdb")
+
+    result = ibis.interval(seconds=90).to_pyarrow()
+    assert result.type == pa.duration("s")
+    assert result.as_py() == timedelta(seconds=90)
 
 
 @pytest.mark.parametrize("value_nullable", [True, False])

@@ -89,7 +89,11 @@ class PyArrowType(TypeMapper):
         elif pa.types.is_duration(typ):
             return dt.Interval(typ.unit, nullable=nullable)
         elif pa.types.is_interval(typ):
-            raise ValueError("Arrow interval type is not supported")
+            # month_day_nano_interval is the only Arrow interval type; it
+            # carries months/days/nanoseconds, matching the lossless
+            # Ibis interval('D') <-> month_day_nano_interval mapping
+            # below (round-trips months, days and sub-second values).
+            return dt.Interval("D", nullable=nullable)
         elif pa.types.is_fixed_size_list(typ):
             value_dtype = cls.to_ibis(typ.value_type, typ.value_field.nullable)
             return dt.Array(value_dtype, length=typ.list_size, nullable=nullable)
@@ -309,6 +313,9 @@ class PyArrowData(DataMapper):
         desired_type = PyArrowType.from_ibis(dtype)
         scalar_type = scalar.type
         if scalar_type != desired_type:
+            converted = cls._convert_interval(scalar.as_py(), scalar_type, desired_type)
+            if converted is not None:
+                return converted
             try:
                 return scalar.cast(desired_type)
             except pa.ArrowNotImplementedError:
@@ -318,10 +325,127 @@ class PyArrowData(DataMapper):
         else:
             return scalar
 
+    _DURATION_UNIT_TO_NS = {"s": 1_000_000_000, "ms": 1_000_000, "us": 1_000, "ns": 1}
+
+    @classmethod
+    def _convert_interval(cls, value, source_type, desired_type):
+        """Convert interval scalars pyarrow cannot cast between.
+
+        pyarrow supports no cast between ``month_day_nano_interval`` and
+        ``duration`` in either direction. Returns None when the pair is not
+        an interval conversion (or when `value` is null, handled by the
+        caller via the normal cast path on a null scalar).
+        """
+        if value is None:
+            return None
+        if pa.types.is_interval(source_type) and pa.types.is_duration(desired_type):
+            months, days, nanoseconds = value.months, value.days, value.nanoseconds
+            if months:
+                raise ValueError(
+                    "Cannot convert month_day_nano_interval with a nonzero "
+                    f"month component ({months}) to duration {desired_type}; "
+                    "a month has no fixed duration. Use an Ibis interval "
+                    "with a date unit (e.g. interval('D')) instead."
+                )
+            total_ns = days * 86_400_000_000_000 + nanoseconds
+            factor = cls._DURATION_UNIT_TO_NS[desired_type.unit]
+            if total_ns % factor:
+                raise ValueError(
+                    f"Converting month_day_nano_interval {value!r} to "
+                    f"{desired_type} would lose precision"
+                )
+            return pa.scalar(total_ns // factor, type=desired_type)
+        elif pa.types.is_duration(source_type) and pa.types.is_interval(desired_type):
+            total_ns = cls._timedelta_to_ns(value)
+            days, nanoseconds = divmod(total_ns, 86_400_000_000_000)
+            return pa.scalar(
+                pa.MonthDayNano([0, days, nanoseconds]),
+                type=pa.month_day_nano_interval(),
+            )
+        return None
+
+    @classmethod
+    def _convert_interval_column(cls, column, desired_type):
+        """Convert an interval column pyarrow cannot cast. Returns None if N/A.
+
+        Works chunk-wise through Python values, which preserves nulls and
+        sliced-array offsets by construction.
+        """
+        source_type = column.type
+        # `convert_column` receives ChunkedArrays from table conversion
+        # and plain Arrays from scalar/column results; normalize either
+        # way, remembering the input kind for the return value.
+        is_chunked = isinstance(column, pa.ChunkedArray)
+        chunks_in = column.chunks if is_chunked else [column]
+        if pa.types.is_interval(source_type) and pa.types.is_duration(desired_type):
+            factor = cls._DURATION_UNIT_TO_NS[desired_type.unit]
+            chunks = []
+            for chunk in chunks_in:
+                out = []
+                for value in chunk.to_pylist():
+                    if value is None:
+                        out.append(None)
+                        continue
+                    months, days, nanoseconds = (
+                        value.months,
+                        value.days,
+                        value.nanoseconds,
+                    )
+                    if months:
+                        raise ValueError(
+                            "Cannot convert month_day_nano_interval with a "
+                            f"nonzero month component ({months}) to duration "
+                            f"{desired_type}; a month has no fixed duration. "
+                            "Use an Ibis interval with a date unit (e.g. "
+                            "interval('D')) instead."
+                        )
+                    total_ns = days * 86_400_000_000_000 + nanoseconds
+                    if total_ns % factor:
+                        raise ValueError(
+                            "Converting month_day_nano_interval value "
+                            f"({months}, {days}, {nanoseconds}) to "
+                            f"{desired_type} would lose precision"
+                        )
+                    out.append(total_ns // factor)
+                chunks.append(pa.array(out, type=desired_type))
+            return (
+                pa.chunked_array(chunks, type=desired_type) if is_chunked else chunks[0]
+            )
+        elif pa.types.is_duration(source_type) and pa.types.is_interval(desired_type):
+            chunks = []
+            for chunk in chunks_in:
+                out = []
+                for value in chunk.to_pylist():
+                    if value is None:
+                        out.append(None)
+                    else:
+                        total_ns = cls._timedelta_to_ns(value)
+                        days, nanoseconds = divmod(total_ns, 86_400_000_000_000)
+                        out.append(pa.MonthDayNano([0, days, nanoseconds]))
+                chunks.append(pa.array(out, type=desired_type))
+            return (
+                pa.chunked_array(chunks, type=desired_type) if is_chunked else chunks[0]
+            )
+        return None
+
+    @staticmethod
+    def _timedelta_to_ns(value):
+        """Total nanoseconds of a timedelta/pandas Timedelta, exactly."""
+        # pandas Timedelta (from duration[ns] columns) carries
+        # sub-microsecond precision; datetime.timedelta does not.
+        if hasattr(value, "value") and type(value).__name__ == "Timedelta":
+            return int(value.value)
+        return (
+            value.days * 86_400 + value.seconds
+        ) * 1_000_000_000 + value.microseconds * 1_000
+
     @classmethod
     def convert_column(cls, column: pa.Array, dtype: dt.DataType) -> pa.Array:
         desired_type = PyArrowType.from_ibis(dtype)
         if column.type != desired_type:
+            converted = cls._convert_interval_column(column, desired_type)
+            if converted is not None:
+                return converted
             return column.cast(desired_type)
         else:
             return column

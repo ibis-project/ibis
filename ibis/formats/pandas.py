@@ -470,7 +470,38 @@ class PandasDataFrameProxy(TableProxy[pd.DataFrame]):
         ]:
             obj = obj.assign(**{col: obj[col].map(Decimal) for col in decimal_cols})
 
-        return pa.Table.from_pandas(obj, schema=pyarrow_schema)
+        # pyarrow's pandas converter has no numpy<->month_day_nano_interval
+        # path, so date-unit intervals (which map to month_day_nano_interval
+        # in pyarrow) must bypass Table.from_pandas; other columns keep it.
+        interval_cols = {
+            name
+            for name, dtype in schema.items()
+            if dtype.is_interval()
+            and pa.types.is_interval(PyArrowType.from_ibis(dtype))
+        }
+        if not interval_cols:
+            return pa.Table.from_pandas(obj, schema=pyarrow_schema)
+
+        arrays = []
+        for name in schema.names:
+            arrow_type = pyarrow_schema.field(name).type
+            if name in interval_cols:
+                values = []
+                for v in obj[name].tolist():
+                    if v is None or (isinstance(v, float) and pd.isna(v)):
+                        values.append(None)
+                    else:
+                        total_ns = PyArrowData._timedelta_to_ns(v)
+                        days, nanoseconds = divmod(total_ns, 86_400_000_000_000)
+                        values.append(pa.MonthDayNano([0, days, nanoseconds]))
+                arrays.append(pa.array(values, type=arrow_type))
+            else:
+                arrays.append(
+                    pa.Table.from_pandas(
+                        obj[[name]], schema=pyarrow_schema.select([name])
+                    )[name].combine_chunks()
+                )
+        return pa.Table.from_arrays(arrays, schema=pyarrow_schema)
 
     def to_polars(self, schema: sch.Schema) -> pl.DataFrame:
         import polars as pl
