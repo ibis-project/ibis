@@ -2071,6 +2071,19 @@ def test_pivot_longer_stale_column_reference(pivot_cols, schema):
         expr.filter(t.value > 0)
 
 
+def test_pivot_longer_transform_references_ancestor():
+    t = ibis.table(dict(k="string", x="int64", y="int64"), name="t")
+    f = t.filter(t.x > 0)
+    expr = f.pivot_longer(
+        ["x", "y"],
+        names_transform=lambda s: t.k + s,
+        values_transform=lambda c: c + t.x,
+    )
+    op = expr.op()
+    assert op.pivot_values["y"].relations == {f.op()}
+    assert op.names["y"][0].relations == {f.op()}
+
+
 def test_pivot_longer_values_transform_other_table():
     t = ibis.table(dict(k="string", a="int64"), name="t")
     other = ibis.table(dict(z="int64"), name="other")
