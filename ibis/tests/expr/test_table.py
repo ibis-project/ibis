@@ -2084,6 +2084,12 @@ def test_pivot_longer_transform_references_ancestor():
     assert op.names["y"][0].relations == {f.op()}
 
 
+def test_pivot_longer_values_transform_reduction():
+    t = ibis.table(dict(k="string", x="int64", y="int64"), name="t")
+    expr = t.pivot_longer(["x", "y"], values_transform=lambda c: c.sum())
+    assert isinstance(expr.op().pivot_values["x"], ops.WindowFunction)
+
+
 def test_pivot_longer_values_transform_other_table():
     t = ibis.table(dict(k="string", a="int64"), name="t")
     other = ibis.table(dict(z="int64"), name="other")

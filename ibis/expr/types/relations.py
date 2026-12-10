@@ -4523,13 +4523,16 @@ class Table(Expr, FixedTextJupyterMixin):
         elif isinstance(values_transform, Deferred):
             values_transform = values_transform.resolve
 
+        from ibis.expr.rewrites import rewrite_project_input
+
         dm = DerefMap.from_targets(self.op())
 
-        def deref(value):
+        # prepare values the same way as `select`
+        def prepare(value):
             if not isinstance(value, Value):
                 return value
             (value,) = dm.dereference(value.op())
-            return value
+            return rewrite_project_input(value, relation=self.op())
 
         pivot_columns = []
         names = {}
@@ -4540,10 +4543,10 @@ class Table(Expr, FixedTextJupyterMixin):
             match_result = names_pattern.match(col_name)
             pivot_columns.append(col_name)
             names[col_name] = tuple(
-                deref(names_transform[name](value))
+                prepare(names_transform[name](value))
                 for name, value in zip(names_to, match_result.groups())
             )
-            pivot_values[col_name] = deref(values_transform(pivot_col))
+            pivot_values[col_name] = prepare(values_transform(pivot_col))
 
         return ops.PivotLonger(
             parent=self,
