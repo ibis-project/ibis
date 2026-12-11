@@ -1135,7 +1135,19 @@ class BigQueryCompiler(SQLGlotCompiler):
             ).as_(c, quoted=quoted)
             for c in pivot_columns
         ]
-        inner = sg.select(star, *renamed).from_(parent).subquery()
+        # UNPIVOT can read the parent directly when every pivoted column is
+        # passed through unchanged
+        passthrough = all(
+            isinstance(value, ops.Field)
+            and value.rel == op.parent
+            and value.name == c
+            and value.dtype == value_dtype
+            for c, value in op.pivot_values.items()
+        )
+        if passthrough:
+            inner = parent.copy()
+        else:
+            inner = sg.select(star, *renamed).from_(parent).subquery()
 
         in_exprs = [
             sge.PivotAlias(
