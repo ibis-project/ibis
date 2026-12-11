@@ -520,4 +520,68 @@ class TableUnnest(Relation):
         return Schema(base)
 
 
+@public
+class PivotLonger(Relation):
+    """Pivot a table from wide to long."""
+
+    parent: Relation
+    pivot_columns: VarTuple[str]
+    names_to: VarTuple[str]
+    values_to: str
+    names: FrozenOrderedDict[str, VarTuple[Value]]
+    pivot_values: FrozenOrderedDict[str, Value]
+    values_drop_na: bool = False
+
+    @attribute
+    def values(self):
+        return FrozenOrderedDict(
+            {
+                k: v
+                for k, v in self.parent.fields.items()
+                if k not in {*self.pivot_columns, *self.names_to, self.values_to}
+            }
+        )
+
+    def __init__(
+        self,
+        parent,
+        pivot_columns,
+        names_to,
+        values_to,
+        names,
+        pivot_values,
+        values_drop_na,
+    ):
+        _check_integrity(
+            [*itertools.chain.from_iterable(names.values()), *pivot_values.values()],
+            {parent},
+        )
+        super().__init__(
+            parent=parent,
+            pivot_columns=pivot_columns,
+            names_to=names_to,
+            values_to=values_to,
+            names=names,
+            pivot_values=pivot_values,
+            values_drop_na=values_drop_na,
+        )
+
+    @attribute
+    def schema(self):
+        # a new column with the same name as a kept column takes its position
+        fields = {
+            k: v.dtype
+            for k, v in self.parent.fields.items()
+            if k not in self.pivot_columns
+        }
+        for i, name in enumerate(self.names_to):
+            fields[name] = dt.highest_precedence(
+                names[i].dtype for names in self.names.values()
+            )
+        fields[self.values_to] = dt.highest_precedence(
+            v.dtype for v in self.pivot_values.values()
+        )
+        return Schema(fields)
+
+
 # TODO(kszucs): support t.select(*t) syntax by implementing Table.__iter__()

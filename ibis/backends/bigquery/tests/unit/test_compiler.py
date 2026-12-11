@@ -711,3 +711,76 @@ def test_unreasonably_long_name():
         match="BigQuery does not allow column names longer than 300 characters",
     ):
         ibis.to_sql(expr, dialect="bigquery")
+
+
+def test_pivot_longer_uses_native_unpivot(snapshot):
+    t = ibis.table(dict(artist="string", wk1="int64", wk2="int64"), name="t")
+    expr = t.pivot_longer(["wk1", "wk2"], names_to="week", values_to="rank")
+    snapshot.assert_match(to_sql(expr), "out.sql")
+
+
+def test_pivot_longer_values_drop_na_uses_exclude_nulls(snapshot):
+    t = ibis.table(dict(artist="string", wk1="int64", wk2="int64"), name="t")
+    expr = t.pivot_longer(
+        ["wk1", "wk2"], names_to="week", values_to="rank", values_drop_na=True
+    )
+    snapshot.assert_match(to_sql(expr), "out.sql")
+
+
+def test_pivot_longer_multi_names_to_falls_back(snapshot):
+    t = ibis.table(dict(id="int64", x_a="int64", x_b="int64"), name="t")
+    expr = t.pivot_longer(
+        ["x_a", "x_b"],
+        names_to=["metric", "grp"],
+        names_pattern=r"(x)_(a|b)",
+        values_to="val",
+    )
+    snapshot.assert_match(to_sql(expr), "out.sql")
+
+
+def test_pivot_longer_casts_mismatched_types(snapshot):
+    t = ibis.table(dict(artist="string", wk1="int64", wk2="float64"), name="t")
+    expr = t.pivot_longer(["wk1", "wk2"], names_to="week", values_to="rank")
+    snapshot.assert_match(to_sql(expr), "out.sql")
+
+
+@pytest.mark.parametrize(
+    ("columns", "kwargs"),
+    [
+        param(
+            ["wk1", "wk2"],
+            dict(names_pattern=r"wk(\d)", names_transform=float),
+            id="float_names",
+        ),
+        param(
+            ["wk1", "wk2"],
+            dict(names_transform=lambda s: datetime.date(2020, 1, int(s[-1]))),
+            id="date_names",
+        ),
+        param(["wk1", "wk2"], dict(names_transform={"wk1": 1}.get), id="null_name"),
+        param(
+            ["wk1", "wk2"],
+            dict(
+                names_pattern=r"wk(\d)",
+                names_transform=lambda s: ibis.literal(s).cast("int32"),
+            ),
+            id="expr_names",
+        ),
+        param(
+            ["wk1", "wk2"], dict(names_transform=lambda s: s == "wk1"), id="bool_names"
+        ),
+        param(["value", "wk2"], {}, id="values_to_collides"),
+        param(["wk1", "name"], {}, id="names_to_collides"),
+        param(["wk1", "wk2"], dict(names_to="k"), id="names_to_collides_with_kept"),
+        param(["wk1", "wk2"], dict(values_to="k"), id="values_to_collides_with_kept"),
+        param(
+            ["wk1", "wk2"],
+            dict(names_to="z", values_to="z"),
+            id="names_to_is_values_to",
+        ),
+    ],
+)
+def test_pivot_longer_falls_back(columns, kwargs):
+    t = ibis.table(dict(k="string", **dict.fromkeys(columns, "int64")), name="t")
+    result = to_sql(t.pivot_longer(columns, **kwargs))
+    assert "UNPIVOT" not in result
