@@ -1150,9 +1150,7 @@ class BigQueryCompiler(SQLGlotCompiler):
             inner = sg.select(star, *renamed).from_(parent).subquery()
 
         in_exprs = [
-            sge.PivotAlias(
-                this=sg.column(c, quoted=quoted), alias=sge.convert(names[c][0])
-            )
+            sge.PivotAlias(this=sg.column(c, quoted=quoted), alias=names[c][0])
             for c in pivot_columns
         ]
         pivot = sge.Pivot(
