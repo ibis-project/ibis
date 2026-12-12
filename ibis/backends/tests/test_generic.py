@@ -1390,6 +1390,27 @@ def test_memtable_column_naming(con, monkeypatch, df, columns, expected):
     assert all(t.to_pandas().columns == expected)
 
 
+@pytest.mark.parametrize("source", ["pandas", "pyarrow", "polars", "polars-lazy"])
+@pytest.mark.parametrize("columns", [["b", "a"], ["x", "y"]])
+def test_memtable_renamed_column_values(con_no_data, source, columns):
+    data = {"a": [1, 2], "b": [10, 20]}
+    if source == "pandas":
+        data = pd.DataFrame(data)
+    elif source == "pyarrow":
+        data = pytest.importorskip("pyarrow").table(data)
+    else:
+        data = pytest.importorskip("polars").DataFrame(data)
+        if source == "polars-lazy":
+            data = data.lazy()
+
+    t = ibis.memtable(data, columns=columns)
+    first, second = (t[name] for name in columns)
+    expr = t.filter(first == 1).select(first, difference=first - second)
+    assert con_no_data.to_pyarrow(expr).to_pylist() == [
+        {columns[0]: 1, "difference": -9}
+    ]
+
+
 @pytest.mark.parametrize(
     "df, columns",
     [

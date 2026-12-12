@@ -542,8 +542,7 @@ def _memtable_from_pyarrow_table(
     from ibis.formats.pyarrow import PyArrowTableProxy
 
     if columns is not None:
-        assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
-        schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
+        data = data.rename_columns(list(columns))
     return ops.InMemoryTable(
         name=util.gen_name("pyarrow_memtable"),
         schema=sch.infer(data) if schema is None else schema,
@@ -596,8 +595,7 @@ def _memtable_from_polars_dataframe(
     from ibis.formats.polars import PolarsDataFrameProxy
 
     if columns is not None:
-        assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
-        schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
+        data = data.rename(dict(zip(data.columns, columns, strict=True)))
     return ops.InMemoryTable(
         name=util.gen_name("polars_memtable"),
         schema=sch.infer(data) if schema is None else schema,
