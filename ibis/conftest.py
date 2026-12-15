@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import atexit
 import builtins
 import os
 import platform
 from pathlib import Path
 
 import pytest
+from packaging.version import parse as vparse
 
 import ibis
 
@@ -20,6 +22,21 @@ ARM64 = platform.machine() in ("arm64", "aarch64")
 CI = os.environ.get("CI") is not None
 SPARK_REMOTE = os.environ.get("SPARK_REMOTE")
 IS_SPARK_REMOTE = bool(SPARK_REMOTE)
+
+
+# TODO(deepyaman): Remove once pyarrow >= 12 is used consistently in CI.
+try:
+    import pyarrow as pa
+except ImportError:
+    pass
+else:
+    if vparse(pa.__version__) < vparse("12"):
+        # pyarrow < 12 (still required by apache-flink 1.x via apache-beam)
+        # never finalizes S3, so the AWS SDK can segfault at exit; backport
+        # the exit hook from https://github.com/apache/arrow/pull/33858
+        from pyarrow.fs import finalize_s3
+
+        atexit.register(finalize_s3)
 
 
 @pytest.fixture(autouse=True)
