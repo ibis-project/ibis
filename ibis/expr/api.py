@@ -543,7 +543,15 @@ def _memtable_from_pyarrow_table(
 
     if columns is not None:
         assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
-        schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
+        columns = list(columns)
+        if len(columns) != len(data.column_names):
+            raise ValueError(
+                "Provided `columns` must have an entry for each column in `data`.\n"
+                f"`columns` has {len(columns)} elements but `data` has"
+                f" {len(data.column_names)} columns."
+            )
+        data = data.rename_columns(columns)
+        schema = sch.infer(data)
     return ops.InMemoryTable(
         name=util.gen_name("pyarrow_memtable"),
         schema=sch.infer(data) if schema is None else schema,
@@ -597,7 +605,15 @@ def _memtable_from_polars_dataframe(
 
     if columns is not None:
         assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
-        schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
+        columns = list(columns)
+        if len(columns) != len(data.columns):
+            raise ValueError(
+                "Provided `columns` must have an entry for each column in `data`.\n"
+                f"`columns` has {len(columns)} elements but `data` has"
+                f" {len(data.columns)} columns."
+            )
+        data = data.rename(dict(zip(data.columns, columns)))
+        schema = sch.infer(data)
     return ops.InMemoryTable(
         name=util.gen_name("polars_memtable"),
         schema=sch.infer(data) if schema is None else schema,
