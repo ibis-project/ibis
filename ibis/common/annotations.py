@@ -63,7 +63,7 @@ class ReturnValidationError(ValidationError):
 
 
 class SignatureValidationError(ValidationError):
-    __slots__ = ("args", "errors", "func", "kwargs", "msg", "sig")
+    __slots__ = ("_template", "args", "errors", "func", "kwargs", "sig")
 
     def __init__(
         self,
@@ -74,7 +74,7 @@ class SignatureValidationError(ValidationError):
         kwargs: dict[str, AnyType],
         errors: Sequence[tuple[str, AnyType, Pattern]] = (),
     ):
-        self.msg = msg
+        self._template = msg
         self.sig = sig
         self.func = func
         self.args = args
@@ -93,7 +93,7 @@ class SignatureValidationError(ValidationError):
         sig = f"{self.func.__name__}{self.sig}"
         cause = str(self.__cause__) if self.__cause__ else ""
 
-        return self.msg.format(sig=sig, call=call, cause=cause, errors=errors)
+        return self._template.format(sig=sig, call=call, cause=cause, errors=errors)
 
 
 class Annotation(Slotted, Immutable):
