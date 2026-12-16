@@ -52,3 +52,50 @@ def test_number(con):
     assert raw_blob.schema() == ibis.Schema(
         dict(number_8_2="decimal(8, 2)", number_8="int64", number_default="int64")
     )
+
+
+def test_get_schema_avoids_select_boolean_expression():
+    from ibis.backends.oracle import Backend
+
+    executed_queries = []
+    metadata_rows = [
+        ("ID", "NUMBER", 10, 0, "N"),
+        ("NAME", "VARCHAR2", None, None, "Y"),
+    ]
+
+    class FakeCursor:
+        def execute(self, query, **_kwargs):
+            executed_queries.append(query)
+            return self
+
+        def fetchall(self):
+            return metadata_rows
+
+        def close(self):
+            pass
+
+    class FakeConnection:
+        username = "demo"
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    backend = Backend.from_connection(FakeConnection())
+    expected = ibis.Schema(
+        {"ID": dt.Int64(nullable=False), "NAME": dt.String(nullable=True)}
+    )
+
+    assert backend.get_schema("DEMO_TABLE") == expected
+    assert backend._get_schema_using_query("SELECT 1 FROM DUAL") == expected
+
+    select_queries = [q for q in executed_queries if "all_tab_columns" in q]
+    assert len(select_queries) == 2
+    for query in select_queries:
+        select_clause = query.split(" FROM ", 1)[0]
+        assert "=" not in select_clause
