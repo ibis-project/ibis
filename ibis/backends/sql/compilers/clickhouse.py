@@ -893,6 +893,36 @@ class ClickHouseCompiler(SQLGlotCompiler):
             sg.or_(arg.is_(NULL), key.is_(NULL)), NULL, self.f.mapContains(arg, key)
         )
 
+    @classmethod
+    def _strip_in_subquery_cast(cls, expr: sge.Expression) -> sge.Expression:
+        if (
+            isinstance(expr, sge.Cast)
+            and expr.to.is_type(sge.DataType.Type.BOOLEAN)
+            and isinstance(expr.this, sge.In)
+            and expr.this.args.get("query") is not None
+        ):
+            return expr.this
+        if isinstance(expr, (sge.And, sge.Or)):
+            expr.set("this", cls._strip_in_subquery_cast(expr.this))
+            expr.set("expression", cls._strip_in_subquery_cast(expr.expression))
+        elif isinstance(expr, (sge.Not, sge.Paren)):
+            expr.set("this", cls._strip_in_subquery_cast(expr.this))
+        return expr
+
+    def visit_Select(
+        self, op, *, parent, selections, predicates, qualified, sort_keys, distinct
+    ):
+        predicates = tuple(self._strip_in_subquery_cast(p) for p in predicates)
+        return super().visit_Select(
+            op,
+            parent=parent,
+            selections=selections,
+            predicates=predicates,
+            qualified=qualified,
+            sort_keys=sort_keys,
+            distinct=distinct,
+        )
+
     def visit_InSubquery(self, op, *, needle, rel):
         # clickhouse returns `a IN b` as integers so we have to cast to get
         # booleans
