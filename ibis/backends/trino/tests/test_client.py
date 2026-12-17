@@ -223,3 +223,26 @@ def test_nested_madness(con, tmp_name):
     assert len(elements) == 2
     assert all(element.keys() == {"As", "Bs"} for element in elements)
     assert all(element["Bs"] is None for element in elements)
+
+
+def test_current_database_and_catalog_send_keywords(mocker):
+    # GH12258: sqlglot >= 30.36 quotes current_schema and current_catalog when
+    # they are column names, and Trino then looks for a column with that name;
+    # the queries must select the keywords, not columns
+    import sqlglot.expressions as sge
+
+    from ibis.backends.trino import Backend
+
+    con = Backend()
+    raw_sql = mocker.patch.object(con, "_safe_raw_sql")
+    raw_sql.return_value.__enter__.return_value.fetchall.return_value = [("x",)]
+
+    assert con.current_database == "x"
+    assert con.current_catalog == "x"
+
+    queries = [call.args[0] for call in raw_sql.call_args_list]
+    assert [query.sql("trino") for query in queries] == [
+        "SELECT current_schema",
+        "SELECT current_catalog",
+    ]
+    assert all(isinstance(query.selects[0], sge.Var) for query in queries)
