@@ -9,6 +9,7 @@ import sqlglot.expressions as sge
 
 import ibis
 import ibis.common.exceptions as exc
+import ibis.expr.datatypes as dt
 import ibis.expr.operations as ops
 import ibis.expr.schema as sch
 import ibis.expr.types as ir
@@ -454,7 +455,8 @@ class SQLBackend(BaseBackend):
             self.truncate_table(name, database=(catalog, db))
 
         if not isinstance(obj, ir.Table):
-            obj = ibis.memtable(obj)
+            target_schema = self.get_schema(name, catalog=catalog, database=db)
+            obj = _coerce_memtable_map_types(ibis.memtable(obj), target_schema)
 
         self._run_pre_execute_hooks(obj)
 
@@ -594,7 +596,8 @@ class SQLBackend(BaseBackend):
         catalog, db = self._to_catalog_db_tuple(table_loc)
 
         if not isinstance(obj, ir.Table):
-            obj = ibis.memtable(obj)
+            target_schema = self.get_schema(name, catalog=catalog, database=db)
+            obj = _coerce_memtable_map_types(ibis.memtable(obj), target_schema)
 
         self._run_pre_execute_hooks(obj)
 
@@ -833,3 +836,99 @@ class SQLBackend(BaseBackend):
                 cursor.execute(drop_sql)
 
         return finalizer
+
+
+def _contains_map(dtype: dt.DataType) -> bool:
+    if dtype.is_map():
+        return True
+    if dtype.is_array():
+        return _contains_map(dtype.value_type)
+    if dtype.is_struct():
+        return any(_contains_map(field) for field in dtype.types)
+    return False
+
+
+def _resolve_map_dtype(src: dt.DataType, tgt: dt.DataType) -> dt.DataType:
+    if tgt.is_map():
+        if src.is_struct():
+            if not src.types:
+                return tgt.copy(nullable=src.nullable)
+            resolved_values = [
+                tgt.value_type
+                if field_type.is_null()
+                else _resolve_map_dtype(field_type, tgt.value_type)
+                for field_type in src.types
+            ]
+            try:
+                val_type = dt.highest_precedence(resolved_values)
+            except exc.IbisTypeError:
+                return src
+            return dt.Map(
+                key_type=tgt.key_type,
+                value_type=val_type,
+                nullable=src.nullable,
+            )
+        if src.is_unknown() or src.is_null():
+            return tgt.copy(nullable=src.nullable)
+        return src
+
+    if tgt.is_array() and src.is_array():
+        return src.copy(value_type=_resolve_map_dtype(src.value_type, tgt.value_type))
+
+    if tgt.is_struct() and src.is_struct():
+        return dt.Struct(
+            {
+                name: (
+                    _resolve_map_dtype(dtype, tgt[name])
+                    if name in tgt.fields
+                    else dtype
+                )
+                for name, dtype in src.items()
+            },
+            nullable=src.nullable,
+        )
+
+    if src.is_unknown() and _contains_map(tgt):
+        return tgt.copy(nullable=src.nullable)
+
+    return src
+
+
+def _coerce_memtable_map_types(table: ir.Table, target_schema: sch.Schema) -> ir.Table:
+    """Align inferred struct/unknown types with target map types on in-memory tables."""
+    op = table.op()
+    if not isinstance(op, ops.InMemoryTable):
+        return table
+
+    if not any(_contains_map(dtype) for dtype in target_schema.types):
+        return table
+
+    from ibis.formats.pandas import PandasDataFrameProxy
+
+    if not isinstance(op.data, PandasDataFrameProxy):
+        return table
+
+    source_schema = op.schema
+    source_cols = source_schema.keys()
+    target_cols = target_schema.keys()
+
+    if source_cols <= target_cols:
+        target_types = [target_schema[col] for col in source_cols]
+    elif len(source_cols) == len(target_cols):
+        target_types = target_schema.types
+    else:
+        return table
+
+    resolved = {
+        name: _resolve_map_dtype(src_dtype, tgt_dtype)
+        for (name, src_dtype), tgt_dtype in zip(source_schema.items(), target_types)
+    }
+    new_schema = sch.Schema(resolved)
+    if new_schema == source_schema:
+        return table
+
+    return ops.InMemoryTable(
+        name=op.name,
+        schema=new_schema,
+        data=op.data,
+    ).to_expr()
