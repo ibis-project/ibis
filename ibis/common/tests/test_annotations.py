@@ -476,6 +476,7 @@ def test_multiple_validation_failures():
         test(1.0, 2.0, 3.0, 4, c=5.0, d=6)
 
     assert len(excinfo.value.errors) == 2
+    assert not hasattr(excinfo.value, "msg")
 
 
 def test_pickle():
