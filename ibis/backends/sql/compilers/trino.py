@@ -597,6 +597,9 @@ class TrinoCompiler(SQLGlotCompiler):
                 return self.f.from_unixtime_nanos(
                     self.cast(arg, dt.Decimal(38, 9)) * 1_000_000_000
                 )
+        if from_.is_nested() and to.is_string():
+            formatted = self.f.json_format(self.cast(arg, dt.json))
+            return self.cast(formatted, to) if to.length is not None else formatted
         return super().visit_Cast(op, arg=arg, to=to)
 
     def visit_CountDistinctStar(self, op, *, arg, where):
