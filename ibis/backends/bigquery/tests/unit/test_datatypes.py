@@ -90,3 +90,8 @@ def test_array_type():
 
     assert parsed_type.sql(dialect="bigquery") == expected
     assert BigQueryType.to_string(dtype) == expected
+
+
+def test_interval_from_string():
+    # BigQuery schemas report INTERVAL without a unit (see #10357)
+    assert BigQueryType.from_string("INTERVAL") == dt.Interval("D")
