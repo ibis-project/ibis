@@ -48,7 +48,7 @@ def test_multiple_backends(mocker):
         ibis.foo  # noqa: B018
 
 
-@pytest.mark.parametrize("module", ["pandas", "pyarrow"])
+@pytest.mark.parametrize("module", ["pandas", "pyarrow", "ibis.backends.sql.compilers"])
 def test_no_import(module):
     script = f"""
 import ibis
