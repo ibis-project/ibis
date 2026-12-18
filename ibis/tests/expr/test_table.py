@@ -2042,6 +2042,61 @@ def test_pivot_longer_no_match():
         )
 
 
+def test_pivot_longer_expr_names_are_comparable():
+    t = ibis.table(dict(k="string", a="int64", b="int64"), name="t")
+    p1 = t.pivot_longer(["a", "b"], names_transform=ibis.literal)
+    p2 = t.pivot_longer(["a", "b"], names_transform=ibis.literal)
+    assert p1.equals(p2)
+    assert p1.union(p2).schema() == p1.schema()
+
+
+@pytest.mark.parametrize(
+    ("pivot_cols", "schema"),
+    [
+        param(
+            ["value", "other"],
+            dict(k="string", x="int64", name="string", value="int64"),
+            id="pivoted",
+        ),
+        param(
+            ["x", "other"], dict(k="string", value="int64", name="string"), id="kept"
+        ),
+    ],
+)
+def test_pivot_longer_stale_column_reference(pivot_cols, schema):
+    t = ibis.table(dict(k="string", value="int64", x="int64", other="int64"), name="t")
+    expr = t.pivot_longer(pivot_cols)
+    assert expr.schema() == ibis.schema(schema)
+    with pytest.raises(IntegrityError):
+        expr.filter(t.value > 0)
+
+
+def test_pivot_longer_transform_references_ancestor():
+    t = ibis.table(dict(k="string", x="int64", y="int64"), name="t")
+    f = t.filter(t.x > 0)
+    expr = f.pivot_longer(
+        ["x", "y"],
+        names_transform=lambda s: t.k + s,
+        values_transform=lambda c: c + t.x,
+    )
+    op = expr.op()
+    assert op.pivot_values["y"].relations == {f.op()}
+    assert op.names["y"][0].relations == {f.op()}
+
+
+def test_pivot_longer_values_transform_reduction():
+    t = ibis.table(dict(k="string", x="int64", y="int64"), name="t")
+    expr = t.pivot_longer(["x", "y"], values_transform=lambda c: c.sum())
+    assert isinstance(expr.op().pivot_values["x"], ops.WindowFunction)
+
+
+def test_pivot_longer_values_transform_other_table():
+    t = ibis.table(dict(k="string", a="int64"), name="t")
+    other = ibis.table(dict(z="int64"), name="other")
+    with pytest.raises(IntegrityError):
+        t.pivot_longer(["a"], values_transform=lambda c: c + other.z)
+
+
 def test_pivot_wider():
     fish = ibis.table({"fish": "int", "station": "string", "seen": "int"}, name="fish")
     res = fish.pivot_wider(

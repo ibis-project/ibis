@@ -249,6 +249,27 @@ def lower_stringslice(_, **kwargs):
     return ops.Substring(_.arg, start=_.start, length=length)
 
 
+@replace(p.PivotLonger)
+def lower_pivot_longer(_, **kwargs):
+    """Rewrite PivotLonger in terms of struct packing and unnesting."""
+    from ibis.expr.types import array, struct
+
+    pieces = []
+    for col in _.pivot_columns:
+        row = {name: value.to_expr() for name, value in zip(_.names_to, _.names[col])}
+        row[_.values_to] = _.pivot_values[col].to_expr()
+        pieces.append(struct(row))
+
+    parent = _.parent.to_expr()
+    keep = [name for name in parent.columns if name not in _.pivot_columns]
+    result = parent.select(*keep, __pivoted__=array(pieces).unnest()).unpack(
+        "__pivoted__"
+    )
+    if _.values_drop_na:
+        result = result.drop_null(_.values_to)
+    return result.op()
+
+
 @replace(p.Analytic)
 def wrap_analytic(_, **__):
     # Wrap analytic functions in a window function
