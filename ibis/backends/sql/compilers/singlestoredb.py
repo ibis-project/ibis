@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlglot as sg
 import sqlglot.expressions as sge
-from sqlglot.dialects.singlestore import SingleStore
 
 import ibis.common.exceptions as com
 import ibis.expr.datatypes as dt
@@ -11,6 +10,7 @@ from ibis.backends.sql.compilers._compat import WITH_ARG
 from ibis.backends.sql.compilers.base import STAR
 from ibis.backends.sql.compilers.mysql import MySQLCompiler
 from ibis.backends.sql.datatypes import SingleStoreDBType
+from ibis.backends.sql.dialects import MySQL
 from ibis.backends.sql.rewrites import (
     exclude_unsupported_window_frame_from_ops,
     exclude_unsupported_window_frame_from_rank,
@@ -19,6 +19,15 @@ from ibis.backends.sql.rewrites import (
 )
 from ibis.common.patterns import replace
 from ibis.expr.rewrites import p
+
+try:
+    from sqlglot.dialects.singlestore import SingleStore
+except ImportError:
+    # older versions of sqlglot don't have a SingleStore dialect; define the
+    # one that sqlglot started with, so that the name is registered
+
+    class SingleStore(MySQL):
+        SUPPORTS_ORDER_BY_ALL = True
 
 
 @replace(p.Limit)
