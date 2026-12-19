@@ -534,7 +534,7 @@ class Backend(
             )
 
         name = sg.table(name, catalog=catalog, quoted=self.compiler.quoted)
-        with self._safe_raw_sql(sge.Create(this=name, kind="SCHEMA", replace=force)):
+        with self._safe_raw_sql(sge.Create(this=name, kind="SCHEMA", exists=force)):
             pass
 
     def drop_database(
@@ -546,7 +546,7 @@ class Backend(
             )
 
         name = sg.table(name, catalog=catalog, quoted=self.compiler.quoted)
-        with self._safe_raw_sql(Drop(this=name, kind="SCHEMA", replace=force)):
+        with self._safe_raw_sql(Drop(this=name, kind="SCHEMA", exists=force)):
             pass
 
     @util.experimental
