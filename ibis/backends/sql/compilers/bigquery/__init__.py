@@ -28,7 +28,9 @@ from ibis.backends.sql.rewrites import (
     lower_sample,
     split_select_distinct_with_order_by,
 )
+from ibis.common.patterns import replace
 from ibis.common.temporal import DateUnit, IntervalUnit, TimestampUnit, TimeUnit
+from ibis.expr.rewrites import lower_pivot_longer, p
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -104,6 +106,30 @@ def _force_quote_table(table: sge.Table) -> sge.Table:
     return table
 
 
+def _can_unpivot(op: ops.PivotLonger) -> bool:
+    # UNPIVOT produces exactly one name column, separate from the value column.
+    # Its aliases must be all string or all INT64 literals, and its output
+    # columns can't reuse the name of an input column.
+    if len(op.names_to) != 1 or op.values_to in op.names_to:
+        return False
+    if {*op.names_to, op.values_to} & set(op.parent.schema.names):
+        return False
+    names = [name for (name,) in op.names.values()]
+    if not all(isinstance(name, ops.Literal) for name in names):
+        return False
+    return all(name.dtype.is_string() for name in names) or all(
+        name.dtype.is_integer() for name in names
+    )
+
+
+@replace(p.PivotLonger)
+def pivot_longer_to_unpivot(_, **kwargs):
+    """Use BigQuery's native `UNPIVOT` when it can express the pivot."""
+    if _can_unpivot(_):
+        return _
+    return lower_pivot_longer.match(_, {})
+
+
 class BigQueryCompiler(SQLGlotCompiler):
     dialect = BigQuery
     type_mapper = BigQueryType
@@ -122,6 +148,7 @@ class BigQueryCompiler(SQLGlotCompiler):
     supports_qualify = True
 
     LOWERED_OPS = {
+        ops.PivotLonger: pivot_longer_to_unpivot,
         ops.Sample: lower_sample(
             supported_methods=("block",),
             supports_seed=False,
@@ -1077,6 +1104,74 @@ class BigQueryCompiler(SQLGlotCompiler):
             .from_(parent)
             .join(unnest, join_type="CROSS" if not keep_empty else "LEFT")
         )
+
+    def visit_PivotLonger(
+        self,
+        op,
+        *,
+        parent,
+        pivot_columns,
+        names_to,
+        values_to,
+        names,
+        pivot_values,
+        values_drop_na,
+    ):
+        quoted = self.quoted
+        (name_column,) = names_to
+
+        table = sg.to_identifier(parent.alias_or_name, quoted=quoted)
+        excludes = [sg.column(c, quoted=quoted) for c in pivot_columns]
+        star = sge.Column(this=sge.Star(**{EXCEPT_ARG: excludes}), table=table)
+
+        # UNPIVOT's IN-list requires every column to share the exact same
+        # type, so cast pivoted columns whose type differs from the value column
+        value_dtype = op.schema[values_to]
+        renamed = [
+            (
+                pivot_values[c]
+                if op.pivot_values[c].dtype == value_dtype
+                else self.cast(pivot_values[c], value_dtype)
+            ).as_(c, quoted=quoted)
+            for c in pivot_columns
+        ]
+        # UNPIVOT can read the parent directly when every pivoted column is
+        # passed through unchanged
+        passthrough = all(
+            isinstance(value, ops.Field)
+            and value.rel == op.parent
+            and value.name == c
+            and value.dtype == value_dtype
+            for c, value in op.pivot_values.items()
+        )
+        if passthrough:
+            inner = parent.copy()
+        else:
+            inner = sg.select(star, *renamed).from_(parent).subquery()
+
+        in_exprs = [
+            sge.PivotAlias(this=sg.column(c, quoted=quoted), alias=names[c][0])
+            for c in pivot_columns
+        ]
+        pivot = sge.Pivot(
+            expressions=[sg.column(values_to, quoted=quoted)],
+            fields=[
+                sge.In(this=sg.column(name_column, quoted=quoted), expressions=in_exprs)
+            ],
+            unpivot=True,
+            # ibis defaults to keeping NULLs, opposite of UNPIVOT's own default
+            include_nulls=not values_drop_na,
+        )
+        inner.set("pivots", [pivot])
+
+        # UNPIVOT's output order is [value_col, name_col], but the schema
+        # expects [name_col, value_col]; select explicitly to avoid a
+        # positional mismatch from `SELECT *`.
+        keep = [c for c in op.schema.names if c not in (name_column, values_to)]
+        cols = [sg.column(c, quoted=quoted) for c in keep]
+        cols.append(sg.column(name_column, quoted=quoted))
+        cols.append(sg.column(values_to, quoted=quoted))
+        return sg.select(*cols).from_(inner)
 
     def visit_TimestampBucket(self, op, *, arg, interval, offset):
         arg_dtype = op.arg.dtype

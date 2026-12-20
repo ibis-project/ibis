@@ -4220,6 +4220,7 @@ class Table(Expr, FixedTextJupyterMixin):
         ) = None,
         values_to: str = "value",
         values_transform: Callable[[ir.Value], ir.Value] | Deferred | None = None,
+        values_drop_na: bool = False,
     ) -> Table:
         r"""Transform a table from wider to longer.
 
@@ -4241,6 +4242,9 @@ class Table(Expr, FixedTextJupyterMixin):
         values_transform
             Apply a function to the value column. This can be a lambda or
             deferred expression.
+        values_drop_na
+            If `True`, drop rows where the resulting `values_to` column is
+            `NULL`.
 
         Returns
         -------
@@ -4519,24 +4523,40 @@ class Table(Expr, FixedTextJupyterMixin):
         elif isinstance(values_transform, Deferred):
             values_transform = values_transform.resolve
 
-        pieces = []
+        from ibis.expr.rewrites import rewrite_project_input
+
+        dm = DerefMap.from_targets(self.op())
+
+        # prepare values the same way as `select`
+        def prepare(value):
+            if not isinstance(value, Value):
+                return value
+            (value,) = dm.dereference(value.op())
+            return rewrite_project_input(value, relation=self.op())
+
+        pivot_columns = []
+        names = {}
+        pivot_values = {}
 
         for pivot_col in pivot_cols:
             col_name = pivot_col.get_name()
             match_result = names_pattern.match(col_name)
-            row = {
-                name: names_transform[name](value)
+            pivot_columns.append(col_name)
+            names[col_name] = tuple(
+                prepare(names_transform[name](value))
                 for name, value in zip(names_to, match_result.groups())
-            }
-            row[values_to] = values_transform(pivot_col)
-            pieces.append(ibis.struct(row))
+            )
+            pivot_values[col_name] = prepare(values_transform(pivot_col))
 
-        # nest into an array of structs to zip unnests together
-        pieces = ibis.array(pieces)
-
-        return self.select(~pivot_sel, __pivoted__=pieces.unnest()).unpack(
-            "__pivoted__"
-        )
+        return ops.PivotLonger(
+            parent=self,
+            pivot_columns=pivot_columns,
+            names_to=names_to,
+            values_to=values_to,
+            names=names,
+            pivot_values=pivot_values,
+            values_drop_na=values_drop_na,
+        ).to_expr()
 
     @util.experimental
     def pivot_wider(
