@@ -752,6 +752,8 @@ class Backend(
         import sqlglot as sg
         import sqlglot.expressions as sge
 
+        from ibis.formats.pandas import strings_as_objects
+
         schema = op.schema
         if null_columns := schema.null_fields:
             raise com.IbisTypeError(
@@ -781,7 +783,7 @@ class Backend(
         )
         create_stmt_sql = create_stmt.sql(dialect)
 
-        df = op.data.to_frame()
+        df = strings_as_objects(op.data.to_frame())
         df = df.replace(float("nan"), None)
 
         # Fix: Convert itertuples result to list for SingleStoreDB compatibility

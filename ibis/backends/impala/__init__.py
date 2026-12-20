@@ -1392,6 +1392,8 @@ class Backend(SQLBackend, HasCurrentDatabase, NoExampleLoader):
         return "\n".join(["Query:", util.indent(query, 2), "", *results.iloc[:, 0]])
 
     def _register_in_memory_table(self, op: ops.InMemoryTable) -> None:
+        from ibis.formats.pandas import strings_as_objects
+
         schema = op.schema
         if null_columns := schema.null_fields:
             raise com.IbisTypeError(
@@ -1410,7 +1412,7 @@ class Backend(SQLBackend, HasCurrentDatabase, NoExampleLoader):
             ),
         ).sql(self.name, pretty=True)
 
-        data = op.data.to_frame().itertuples(index=False)
+        data = strings_as_objects(op.data.to_frame()).itertuples(index=False)
         insert_stmt = self._build_insert_template(name, schema=schema)
         with self._safe_raw_sql(create_stmt) as cur:
             for row in data:
