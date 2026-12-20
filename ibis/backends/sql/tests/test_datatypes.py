@@ -16,6 +16,8 @@ from ibis.backends.sql.datatypes import (
     SqlglotType,
 )
 
+pytestmark = pytest.mark.core
+
 
 def assert_dtype_roundtrip(ibis_type, sqlglot_expected=None):
     sqlglot_result = SqlglotType.from_ibis(ibis_type)
@@ -122,7 +124,7 @@ def test_cast_to_unknown():
         sge.DataType(this=sge.DataType.Type.USERDEFINED, kind='"MySchema"."MyEnum"')
     )
     e = ibis.literal(4).cast(dtype)
-    sql = ibis.to_sql(e)
+    sql = ibis.to_sql(e, dialect="duckdb")
     assert """CAST(4 AS "MySchema"."MyEnum")""" in sql
 
 
