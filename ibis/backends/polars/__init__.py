@@ -442,7 +442,7 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         expr: ir.Expr,
         params: Mapping[ir.Expr, object] | None = None,
         limit: int | None = None,
-        engine: Literal["cpu", "gpu", "streaming"] | pl.GPUEngine = "cpu",
+        engine: Literal["auto", "cpu", "gpu", "streaming"] | pl.GPUEngine = "auto",
         **kwargs: Any,
     ) -> pl.DataFrame:
         self._run_pre_execute_hooks(expr)
@@ -467,7 +467,7 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         *,
         params: Mapping[ir.Expr, object] | None = None,
         limit: int | None = None,
-        engine: Literal["cpu", "gpu", "streaming"] | pl.GPUEngine = "cpu",
+        engine: Literal["auto", "cpu", "gpu", "streaming"] | pl.GPUEngine = "auto",
         **kwargs: Any,
     ):
         df = self._to_dataframe(
@@ -494,7 +494,7 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         *,
         params: Mapping[ir.Expr, object] | None = None,
         limit: int | None = None,
-        engine: Literal["cpu", "gpu", "streaming"] | pl.GPUEngine = "cpu",
+        engine: Literal["auto", "cpu", "gpu", "streaming"] | pl.GPUEngine = "auto",
         **kwargs: Any,
     ):
         df = self._to_dataframe(
@@ -507,7 +507,7 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         expr: ir.Expr,
         params: Mapping[ir.Expr, object] | None = None,
         limit: int | None = None,
-        engine: Literal["cpu", "gpu", "streaming"] | pl.GPUEngine = "cpu",
+        engine: Literal["auto", "cpu", "gpu", "streaming"] | pl.GPUEngine = "auto",
         **kwargs: Any,
     ):
         from ibis.formats.pyarrow import PyArrowData

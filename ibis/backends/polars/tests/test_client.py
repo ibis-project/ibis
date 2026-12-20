@@ -78,6 +78,28 @@ def test_engine(con, mocker, to_method):
     mocked_collect.assert_called_once_with(engine="gpu")
 
 
+@pytest.mark.parametrize(
+    "method", ["execute", "to_pyarrow", "to_pyarrow_batches", "to_polars"]
+)
+def test_default_engine(mocker, method):
+    polars_con = ibis.polars.connect()
+    t = ibis.memtable({"a": [1, 2]})
+    collect_spy = mocker.spy(pl.LazyFrame, "collect")
+    getattr(polars_con, method)(t)
+    collect_spy.assert_called_once_with(mocker.ANY, engine="auto")
+
+
+@pytest.mark.parametrize(
+    "method", ["execute", "to_pyarrow", "to_pyarrow_batches", "to_polars"]
+)
+def test_explicit_cpu_engine(mocker, method):
+    polars_con = ibis.polars.connect()
+    t = ibis.memtable({"a": [1, 2]})
+    collect_spy = mocker.spy(pl.LazyFrame, "collect")
+    getattr(polars_con, method)(t, engine="cpu")
+    collect_spy.assert_called_once_with(mocker.ANY, engine="cpu")
+
+
 def test_compile_with_memtable(con):
     t = ibis.memtable({"a": [1, 2, 3], "b": [4, 5, 6]})
     result = con.compile(t)
