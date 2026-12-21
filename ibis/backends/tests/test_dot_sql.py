@@ -29,7 +29,6 @@ from ibis.backends.tests.errors import (
     Py4JJavaError,
     PyAthenaOperationalError,
     PyDruidProgrammingError,
-    PyODBCProgrammingError,
     SingleStoreDBOperationalError,
 )
 
@@ -381,11 +380,6 @@ def test_embedded_cte_with_alias_simple(con):
 
 @pytest.mark.notyet(
     ["oracle"], raises=OracleDatabaseError, reason="Oracle doesn't allow embedding CTEs"
-)
-@pytest.mark.notyet(
-    ["mssql"],
-    raises=PyODBCProgrammingError,
-    reason="MS SQL doesn't allow embedding CTEs",
 )
 def test_embedded_cte_with_alias_nested(con):
     expr = con.sql(
