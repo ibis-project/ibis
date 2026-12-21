@@ -339,6 +339,11 @@ class BigQueryCompiler(SQLGlotCompiler):
             return None
         return spec
 
+    def _sort_keys(self, order_by):
+        # keep the tuple: _remove_null_ordering_from_unsupported_window relies
+        # on an aggregate in a window sharing its sort keys with the window
+        return order_by
+
     def visit_BoundingBox(self, op, *, arg):
         name = type(op).__name__[len("Geo") :].lower()
         return sge.Dot(

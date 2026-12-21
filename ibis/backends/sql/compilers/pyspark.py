@@ -483,11 +483,11 @@ class PySparkCompiler(SQLGlotCompiler):
         ):
             # spark disallows specifying boundaries for most window functions
             if order_by:
-                order = sge.Order(expressions=order_by)
+                order = sge.Order(expressions=self._sort_keys(order_by))
             else:
                 # pyspark requires an order by clause for most window functions
                 order = sge.Order(expressions=[NULL])
-            return sge.Window(this=func, partition_by=group_by, order=order)
+            return sge.Window(this=func, partition_by=list(group_by), order=order)
         else:
             return super().visit_WindowFunction(
                 op, func=func, group_by=group_by, order_by=order_by, **kwargs
