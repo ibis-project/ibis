@@ -73,6 +73,9 @@ class SingleStoreDBPandasData(PandasData):
 
             return value
 
+        if pdt.is_string_dtype(s.dtype):
+            # a NULL in a column of strings is NaN on pandas >= 3; make it None
+            s = s.astype(object).where(s.notna(), None)
         return s.map(convert, na_action="ignore")
 
     @classmethod
@@ -171,6 +174,9 @@ class SingleStoreDBPandasData(PandasData):
                 # For non-string types (dict, list, etc.), return as-is
                 return value
 
+        if pdt.is_string_dtype(s.dtype):
+            # a NULL in a column of strings is NaN on pandas >= 3; make it None
+            s = s.astype(object).where(s.notna(), None)
         return s.map(convert_json)
 
     @classmethod
@@ -191,6 +197,9 @@ class SingleStoreDBPandasData(PandasData):
                     return value.encode("utf-8")
             return value
 
+        if pdt.is_string_dtype(s.dtype):
+            # a NULL in a column of strings is NaN on pandas >= 3; make it None
+            s = s.astype(object).where(s.notna(), None)
         return s.map(convert_binary, na_action="ignore")
 
     @classmethod

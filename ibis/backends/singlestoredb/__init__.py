@@ -125,7 +125,10 @@ class Backend(
                         # Convert Python object to JSON string
                         return json.dumps(val)
 
-                df[col_name] = df[col_name].map(json_to_string)
+                # a SQL NULL among strings is NaN on pandas >= 3; make it None
+                col = df[col_name]
+                col = col.astype(object).where(col.notna(), None)
+                df[col_name] = col.map(json_to_string)
 
         # Convert to PyArrow table with proper type conversion
         table = pa.Table.from_pandas(
