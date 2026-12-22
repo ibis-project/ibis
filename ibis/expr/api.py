@@ -479,12 +479,20 @@ def _memtable(
         )
     else:
         import pandas as pd
+        import pyarrow as pa
 
-        data = pd.DataFrame(
-            data,
-            columns=columns
-            or (ibis.schema(schema).names if schema is not None else None),
-        )
+        names = columns or (ibis.schema(schema).names if schema is not None else None)
+        if isinstance(data, Mapping) and data:
+            selected = {name: data.get(name) for name in names or data}
+            if all(
+                isinstance(name, str) and isinstance(col, (pa.Array, pa.ChunkedArray))
+                for name, col in selected.items()
+            ):
+                # pandas can't tell NaN from null, and turns nullable integers
+                # into floats, so keep pyarrow data in pyarrow
+                return _memtable(pa.table(selected), schema=schema)
+
+        data = pd.DataFrame(data, columns=names)
     return _memtable(data, columns=columns, schema=schema)
 
 
