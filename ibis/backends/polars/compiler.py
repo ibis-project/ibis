@@ -536,7 +536,7 @@ _string_unary = {
 @translate.register(ops.StringLength)
 def string_length(op, **kw):
     arg = translate(op.arg, **kw)
-    return arg.str.len_bytes()
+    return arg.str.len_chars()
 
 
 @translate.register(ops.Capitalize)

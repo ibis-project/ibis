@@ -1266,7 +1266,7 @@ def string_temp_table(backend, con):
             id="len",
             marks=[
                 pytest.mark.notyet(
-                    ["impala", "polars"],
+                    ["impala"],
                     raises=AssertionError,
                     reason="thinks emoji are 4 characters long, double-counts accented characters",
                 ),
