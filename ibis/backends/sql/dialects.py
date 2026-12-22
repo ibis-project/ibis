@@ -23,6 +23,8 @@ from sqlglot.dialects import ClickHouse as _ClickHouse
 from sqlglot.dialects.dialect import rename_func
 from sqlglot.helper import find_new_name, seq_get
 
+import ibis.common.exceptions as com
+
 
 class ClickHouse(_ClickHouse):
     class Generator(_ClickHouse.Generator):
@@ -376,20 +378,50 @@ class MSSQL(TSQL):
         }
 
         def preprocess(self, expression):
-            def top_level_ctes():
+            def ctes_of(query):
                 # SQLGlot >= 28.0 calls the argument `with_`
-                with_ = expression.args.get("with_") or expression.args.get("with")
-                return with_.expressions if with_ is not None else []
+                with_ = query.args.get("with_") or query.args.get("with")
+                return with_.expressions if isinstance(with_, sge.With) else []
 
-            before = len(top_level_ctes())
+            def is_cte(table):
+                query = table
+                while (query := query.parent) is not None:
+                    if any(cte.alias == table.name for cte in ctes_of(query)):
+                        return True
+                return False
+
+            before = len(ctes_of(expression))
+            # the references to tables rather than to CTEs
+            tables = [
+                table
+                for table in expression.find_all(sge.Table)
+                if not (table.db or table.catalog or is_cte(table))
+            ]
             expression = super().preprocess(expression)
 
             # SQLGlot moves nested CTEs to the top level for T-SQL, and a
             # relation that is used more than once has a copy of its CTEs for
             # each use, so drop the repeats
-            if len(ctes := top_level_ctes()) > before:
+            if len(ctes := ctes_of(expression)) > before:
                 unique = {cte.sql(self.dialect): cte for cte in ctes}
                 ctes[0].parent.set("expressions", list(unique.values()))
+
+                # at the top level, a CTE hides a table of the same name from
+                # the query and from the CTEs after it
+                names = [cte.alias for cte in unique.values()]
+                for table in tables:
+                    # SQLGlot may have replaced the table with a copy
+                    if table.root() is not expression:
+                        continue
+                    cte = table.find_ancestor(sge.CTE)
+                    seen = names[: names.index(cte.alias)] if cte else names
+                    # `#t` and `@t` aren't hidden by a CTE `t`
+                    name = table.this.sql(self.dialect).strip("[]")
+                    if name == table.name and name in seen:
+                        raise com.UnsupportedOperationError(
+                            "MS SQL only allows CTEs at the top level of a query, "
+                            f"where a CTE would hide the table {name!r}"
+                        )
             return expression
 
 
