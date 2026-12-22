@@ -1910,6 +1910,39 @@ def test_python_table_ambiguous():
         )
 
 
+@pytest.mark.parametrize("make", ["array", "chunked_array"])
+def test_memtable_from_mapping_of_pyarrow(make):
+    pa = pytest.importorskip("pyarrow")
+
+    floats = [1.0, float("nan"), None]
+    # not representable as a float64
+    ints = [2**60 + 1, None, 3]
+    if make == "array":
+        data = {"f": pa.array(floats), "i": pa.array(ints)}
+    else:
+        data = {"f": pa.chunked_array([floats]), "i": pa.chunked_array([ints])}
+
+    t = ibis.memtable(data)
+    assert t.schema() == ibis.schema({"f": "float64", "i": "int64"})
+
+    result = t.op().data.to_pyarrow(t.schema())
+    assert result["f"].is_null().to_pylist() == [False, False, True]
+    assert result["i"].to_pylist() == ints
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"columns": ["b"]}, {"schema": {"b": "int64"}}],
+    ids=["columns", "schema"],
+)
+def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs):
+    pa = pytest.importorskip("pyarrow")
+
+    t = ibis.memtable({"a": pa.array([1]), "b": pa.array([2])}, **kwargs)
+    assert t.schema() == ibis.schema({"b": "int64"})
+    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"b": [2]}
+
+
 def test_memtable_filter():
     pytest.importorskip("pandas")
     # Mostly just a smoketest, this used to error on construction
