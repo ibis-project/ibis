@@ -2680,7 +2680,7 @@ def test_isnull_equality(con, backend, monkeypatch):
 
 def test_notnull_filter(con, backend, monkeypatch):
     monkeypatch.setattr(ibis.options, "default_backend", con)
-    t = ibis.memtable({"x": [None, 1, 1], "z": [1, 2, 3]})
+    t = ibis.memtable({"x": [None, "a", "b"], "z": [1, 2, 3]})
     result = t.filter(t.x.notnull()).order_by("z").select("z").to_pandas()
 
     expected = pd.DataFrame({"z": [2, 3]})
