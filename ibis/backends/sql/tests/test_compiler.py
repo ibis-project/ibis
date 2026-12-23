@@ -36,3 +36,25 @@ def test_to_sql_knows_every_sql_backend(dialect):
     # every SQL backend's compiler module has to be imported there
     expr = ibis.table({"a": "int64"}, name="t")
     assert ibis.to_sql(expr, dialect=dialect)
+
+
+def test_clickhouse_in_subquery_filter_avoids_cast():
+    t1 = ibis.table({"a": "int64", "b": "string"}, name="t1")
+    t2 = ibis.table({"a": "int64"}, name="t2")
+
+    filtered = ibis.to_sql(t1.filter(t1.a.isin(t2.a)), dialect="clickhouse")
+    assert "CAST(" not in filtered
+    assert " IN (" in filtered
+
+    negated = ibis.to_sql(t1.filter(~t1.a.isin(t2.a)), dialect="clickhouse")
+    assert "CAST(" not in negated
+    assert "NOT (" in negated
+
+    combined = ibis.to_sql(
+        t1.filter(t1.a.isin(t2.a) & (t1.b == "x")), dialect="clickhouse"
+    )
+    assert "CAST(" not in combined
+
+    projected = ibis.to_sql(t1.select(x=t1.a.isin(t2.a)), dialect="clickhouse")
+    assert "CAST(" in projected
+    assert "Nullable(Bool)" in projected
