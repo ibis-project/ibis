@@ -735,6 +735,12 @@ def test_re_replace_global(con):
     assert result == "cbc"
 
 
+def test_replace_global(con):
+    expr = ibis.literal("aba").replace("a", "c")
+    result = con.execute(expr)
+    assert result == "cbc"
+
+
 @pytest.mark.notimpl(["druid"], raises=ValidationError)
 def test_substr_with_null_values(backend, alltypes, df):
     table = alltypes.mutate(

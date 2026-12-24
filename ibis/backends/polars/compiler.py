@@ -576,7 +576,7 @@ def string_replace(op, **kw):
     arg = translate(op.arg, **kw)
     pat = translate(op.pattern, **kw)
     rep = translate(op.replacement, **kw)
-    return arg.str.replace(pat, rep, literal=True)
+    return arg.str.replace_all(pat, rep, literal=True)
 
 
 @translate.register(ops.StartsWith)
