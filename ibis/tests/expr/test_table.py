@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+import decimal
 import pickle
 import re
 
@@ -1941,6 +1943,117 @@ def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs):
     t = ibis.memtable({"a": pa.array([1]), "b": pa.array([2])}, **kwargs)
     assert t.schema() == ibis.schema({"b": "int64"})
     assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"b": [2]}
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype", "expected"),
+    [
+        param([1, 2], "int64", [1, 2], id="int"),
+        param([1, None], "float64", [1.0, None], id="int-null"),
+        # 2**60 + 1 isn't representable as a float64
+        param([2**60 + 1, 1], "int64", [2**60 + 1, 1], id="big-int"),
+        param([2**60 + 1, None], "float64", [float(2**60), None], id="big-int-null"),
+        param([1, 2.5], "float64", [1.0, 2.5], id="int-float"),
+        param([1.5, None], "float64", [1.5, None], id="float-null"),
+        param([1.5, float("nan")], "float64", [1.5, None], id="float-nan"),
+        param([1.5, float("nan"), None], "float64", [1.5, None, None], id="nan-null"),
+        param([float("nan")], "float64", [None], id="all-nan"),
+        param([float("inf")], "float64", [float("inf")], id="inf"),
+        param([True, False], "boolean", [True, False], id="bool"),
+        param([True, None], "boolean", [True, None], id="bool-null"),
+        param(["a", "b"], "string", ["a", "b"], id="string"),
+        param([b"a", None], "binary", [b"a", None], id="binary-null"),
+        param([None, None], "null", [None, None], id="all-null"),
+        param([], "float64", [], id="empty"),
+        param(
+            [datetime.date(2024, 1, 1), None],
+            "date",
+            [datetime.date(2024, 1, 1), None],
+            id="date-null",
+        ),
+        param(
+            [datetime.datetime(2024, 1, 1, 2), None],
+            "timestamp",
+            [datetime.datetime(2024, 1, 1, 2), None],
+            id="timestamp-null",
+        ),
+        param(
+            [decimal.Decimal("1.1"), decimal.Decimal("22.22")],
+            "decimal(4, 2)",
+            [decimal.Decimal("1.10"), decimal.Decimal("22.22")],
+            id="decimal",
+        ),
+        param([[1, 2], None], "array<int64>", [[1, 2], None], id="array-null"),
+        param([{"a": 1}, None], "struct<a: int64>", [{"a": 1}, None], id="struct-null"),
+    ],
+)
+def test_memtable_from_mapping_of_lists(values, dtype, expected):
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+
+    t = ibis.memtable({"x": values})
+    assert t.schema() == ibis.schema({"x": dtype})
+    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"x": expected}
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype", "expected"),
+    [
+        param([1, 2], "int8", [1, 2], id="int"),
+        param([2**60 + 1, None], "int64", [2**60, None], id="big-int-null"),
+        param([1, None], "float64", [1.0, None], id="int-to-float"),
+        param([1.5, float("nan"), None], "float64", [1.5, None, None], id="nan-null"),
+        param([None, None], "string", [None, None], id="all-null"),
+        param([], "int64", [], id="empty"),
+    ],
+)
+def test_memtable_from_mapping_of_lists_with_schema(values, dtype, expected):
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+
+    schema = ibis.schema({"x": dtype})
+    t = ibis.memtable({"x": values}, schema=schema)
+    assert t.schema() == schema
+
+    result = t.op().data.to_pyarrow(schema)
+    assert result.schema == schema.to_pyarrow()
+    assert result.to_pydict() == {"x": expected}
+
+
+def test_memtable_from_mapping_of_lists_with_schema_lossy():
+    pytest.importorskip("pandas")
+    pa = pytest.importorskip("pyarrow")
+
+    t = ibis.memtable({"x": [1.5]}, schema={"x": "int64"})
+    with pytest.raises(pa.ArrowInvalid):
+        t.op().data.to_pyarrow(t.schema())
+
+
+@pytest.mark.parametrize(
+    ("data", "columns", "expected"),
+    [
+        param({"a": [1, 2], "b": 3}, None, {"a": [1, 2], "b": [3, 3]}, id="scalar"),
+        param({"a": (1, None)}, None, {"a": [1.0, None]}, id="tuple"),
+        param({"a": range(2)}, None, {"a": [0, 1]}, id="range"),
+        param({0: [1], 1: [2]}, None, {"col0": [1], "col1": [2]}, id="int-names"),
+        param({"a": [1], "b": [2]}, ["b"], {"b": [2]}, id="columns"),
+        param([{"a": 1}, {"b": 2}], None, {"a": [1, None], "b": [None, 2]}, id="rows"),
+        param([(1.5,), (float("nan"),)], ["a"], {"a": [1.5, None]}, id="tuples"),
+    ],
+)
+def test_memtable_from_python_data(data, columns, expected):
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+
+    t = ibis.memtable(data, columns=columns)
+    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == expected
+
+
+def test_memtable_from_mapping_of_lists_with_different_lengths():
+    pytest.importorskip("pandas")
+
+    with pytest.raises(ValueError, match="same length"):
+        ibis.memtable({"a": [1], "b": [1, 2]})
 
 
 def test_memtable_filter():
