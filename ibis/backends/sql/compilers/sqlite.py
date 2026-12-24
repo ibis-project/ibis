@@ -345,7 +345,10 @@ class SQLiteCompiler(SQLGlotCompiler):
         # marimo
         import sqlite3
 
-        right = right.this
+        # interval literals compile to a plain number, everything else is wrapped
+        # in an `INTERVAL` expression
+        if isinstance(right, sge.Interval):
+            right = right.this
 
         if (unit := op.right.dtype.unit) in (
             IntervalUnit.QUARTER,
@@ -364,8 +367,11 @@ class SQLiteCompiler(SQLGlotCompiler):
             unit = IntervalUnit.SECOND
             right /= 1e3
 
-        # compute whether we're adding or subtracting an interval
-        sign = "+" if isinstance(op, (ops.DateAdd, ops.TimestampAdd)) else "-"
+        # negate the value instead of prefixing it with a sign, because the value
+        # itself can be negative and sqlite returns NULL for modifiers like
+        # `+-3 day`
+        if isinstance(op, (ops.DateSub, ops.TimestampSub)):
+            right = -right
 
         modifiers = []
 
@@ -397,9 +403,7 @@ class SQLiteCompiler(SQLGlotCompiler):
 
         return func(
             left,
-            self.f.concat(
-                sign, self.cast(right, dt.string), " ", unit.singular.lower()
-            ),
+            self.f.concat(self.cast(right, dt.string), " ", unit.singular.lower()),
             *modifiers,
         )
 
