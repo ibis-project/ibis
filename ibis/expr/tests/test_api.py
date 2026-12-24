@@ -160,6 +160,37 @@ def test_memtable_column_names_match_schema():
     assert t.op().data.to_frame().columns.tolist() == ["a", "b"]
 
 
+@pytest.fixture(params=["pyarrow", "polars", "polars-lazy"])
+def memtable_data(request):
+    data = {"a": [1, 2], "b": ["x", "y"]}
+    if request.param == "pyarrow":
+        return pytest.importorskip("pyarrow").table(data)
+    df = pytest.importorskip("polars").DataFrame(data)
+    return df.lazy() if request.param == "polars-lazy" else df
+
+
+@pytest.mark.parametrize("columns", [["b", "a"], ["c", "d"], ["a", "b"]])
+@pytest.mark.parametrize("container", [list, tuple, iter, dict.fromkeys])
+def test_memtable_renamed_columns(memtable_data, columns, container):
+    pd = pytest.importorskip("pandas")
+    t = ibis.memtable(memtable_data, columns=container(columns))
+
+    assert t.schema() == ibis.schema(dict(zip(columns, ["int64", "string"])))
+    expected = pd.DataFrame({columns[0]: [1, 2], columns[1]: ["x", "y"]})
+    pd.testing.assert_frame_equal(t.op().data.to_frame(), expected)
+
+    original = ibis.memtable(memtable_data).op().data.to_frame()
+    pd.testing.assert_frame_equal(
+        original, pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+    )
+
+
+@pytest.mark.parametrize("columns", [[], ["x"], ["x", "y", "z"]])
+def test_memtable_renamed_columns_length_mismatch(memtable_data, columns):
+    with pytest.raises(ValueError):
+        ibis.memtable(memtable_data, columns=columns)
+
+
 @pytest.mark.parametrize(
     "op",
     [
