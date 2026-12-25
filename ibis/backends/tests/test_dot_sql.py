@@ -29,7 +29,6 @@ from ibis.backends.tests.errors import (
     Py4JJavaError,
     PyAthenaOperationalError,
     PyDruidProgrammingError,
-    PyODBCProgrammingError,
     SingleStoreDBOperationalError,
 )
 
@@ -382,11 +381,6 @@ def test_embedded_cte_with_alias_simple(con):
 @pytest.mark.notyet(
     ["oracle"], raises=OracleDatabaseError, reason="Oracle doesn't allow embedding CTEs"
 )
-@pytest.mark.notyet(
-    ["mssql"],
-    raises=PyODBCProgrammingError,
-    reason="MS SQL doesn't allow embedding CTEs",
-)
 def test_embedded_cte_with_alias_nested(con):
     expr = con.sql(
         'WITH "second_alias" as (SELECT * FROM (SELECT \'abc\' "ts") "x") SELECT * FROM "second_alias"',
@@ -400,6 +394,51 @@ def test_embedded_cte_with_alias_nested(con):
     result = expr.head(1).execute()
     assert len(result) == 1
     assert result["ts"][0] == "abc"
+
+
+@pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+def test_embedded_cte_reused(con, ftname_raw):
+    # A relation that is used twice compiles to two subqueries, each with its
+    # own copy of the CTE, and that must not become one CTE defined twice.
+    sql = (
+        f'WITH "x" AS (SELECT DISTINCT "int_col" FROM "{ftname_raw}") SELECT * FROM "x"'
+    )
+    expr = con.sql(sql, dialect="duckdb")
+    assert expr.union(expr).count().execute() == 20
+
+
+@pytest.mark.notyet(
+    ["mssql"],
+    raises=com.IbisInputError,
+    reason="MS SQL doesn't allow embedding CTEs, and these clash at the top level",
+)
+@pytest.mark.notyet(
+    ["oracle"],
+    raises=OracleDatabaseError,
+    reason="Oracle reports the column of the two CTEs as ambiguous (ORA-00918)",
+)
+@pytest.mark.notyet(
+    ["polars"],
+    raises=PolarsSQLInterfaceError,
+    reason="Polars SQL doesn't find a CTE that is defined in a subquery",
+)
+@pytest.mark.notimpl(
+    ["druid"],
+    raises=AttributeError,
+    reason="the schema inferred for Druid names constant columns `v0` and `v1`",
+)
+def test_embedded_ctes_with_the_same_name(con):
+    # A CTE is only visible in its own subquery, so each `x` is a different one.
+    expr = con.sql(
+        'SELECT "a"."v" AS "av", "b"."v" AS "bv" '
+        'FROM (WITH "x" AS (SELECT 1 AS "v") SELECT * FROM "x") AS "a" '
+        'CROSS JOIN (WITH "x" AS (SELECT 2 AS "v") SELECT * FROM "x") AS "b"',
+        dialect="duckdb",
+    )
+    result = expr.filter(_.av < _.bv).execute()
+    assert len(result) == 1
+    assert result["av"][0] == 1
+    assert result["bv"][0] == 2
 
 
 @pytest.mark.never(["exasol"], raises=ExaQueryError, reason="backend requires aliasing")

@@ -610,6 +610,49 @@ def test_grouped_unbounded_window(backend, alltypes, df, result_fn, expected_fn)
     backend.assert_series_equal(left, right)
 
 
+@pytest.mark.notyet(
+    ["bigquery"],
+    raises=GoogleBadRequest,
+    reason="BigQuery doesn't allow partitioning by a floating point expression",
+)
+def test_grouped_window_reused_expression(backend, alltypes, df):
+    # The dividend is also selected on its own, so the window shares it with
+    # the select list; casting the dividend to a float must reach the window.
+    key = alltypes.int_col / 2
+    expr = alltypes.select(
+        "id", "int_col", val=alltypes.int_col.sum().over(group_by=key)
+    )
+    result = expr.execute().set_index("id").sort_index()
+
+    expected = (
+        df.assign(val=df.groupby(df.int_col / 2).int_col.transform("sum"))
+        .set_index("id")
+        .sort_index()
+    )
+
+    backend.assert_series_equal(result.val, expected.val, check_dtype=False)
+
+
+@pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+def test_ordered_window_reused_expression(backend, alltypes, df):
+    # The sort key is also selected, so the window shares it with the select
+    # list; rewriting the condition for the dialect must reach the window.
+    key = ibis.ifelse(alltypes.bool_col, alltypes.int_col, -alltypes.int_col)
+    win = ibis.window(group_by=alltypes.month, order_by=[key, alltypes.id])
+    expr = alltypes.select("id", key=key, val=ibis.row_number().over(win))
+    result = expr.execute().set_index("id").sort_index()
+
+    expected = df.assign(key=np.where(df.bool_col, df.int_col, -df.int_col))
+    expected = (
+        expected.sort_values(["key", "id"])
+        .assign(val=lambda d: d.groupby("month").cumcount())
+        .set_index("id")
+        .sort_index()
+    )
+
+    backend.assert_series_equal(result.val, expected.val, check_dtype=False)
+
+
 @pytest.mark.parametrize(
     ("ibis_method_name", "pandas_fn"),
     [

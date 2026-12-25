@@ -218,6 +218,9 @@ class Flink(Hive):
     REGEXP_EXTRACT_DEFAULT_GROUP = 0
 
     class Generator(Hive.Generator):
+        # Flink supports nested CTEs, unlike Hive
+        EXPRESSIONS_WITHOUT_NESTED_CTES = set()
+
         WITH_PROPERTIES_PREFIX = "WITH"
 
         UNNEST_WITH_ORDINALITY = False
@@ -342,6 +345,9 @@ class Impala(Hive):
     ALIAS_POST_TABLESAMPLE = False
 
     class Generator(Hive.Generator):
+        # Impala supports nested CTEs, unlike Hive
+        EXPRESSIONS_WITHOUT_NESTED_CTES = set()
+
         TABLESAMPLE_WITH_METHOD = True
 
         TRANSFORMS = Hive.Generator.TRANSFORMS.copy() | {
@@ -368,6 +374,23 @@ class MSSQL(TSQL):
             sge.DateFromParts: rename_func("datefromparts"),
             sge.Ln: rename_func("log"),
         }
+
+        def preprocess(self, expression):
+            def top_level_ctes():
+                # SQLGlot >= 28.0 calls the argument `with_`
+                with_ = expression.args.get("with_") or expression.args.get("with")
+                return with_.expressions if with_ is not None else []
+
+            before = len(top_level_ctes())
+            expression = super().preprocess(expression)
+
+            # SQLGlot moves nested CTEs to the top level for T-SQL, and a
+            # relation that is used more than once has a copy of its CTEs for
+            # each use, so drop the repeats
+            if len(ctes := top_level_ctes()) > before:
+                unique = {cte.sql(self.dialect): cte for cte in ctes}
+                ctes[0].parent.set("expressions", list(unique.values()))
+            return expression
 
 
 MySQL.Generator.TRANSFORMS |= {
@@ -458,6 +481,10 @@ class PySpark(Spark):
     This is here to allow referring to the Spark dialect as "pyspark"
     """
 
+    class Generator(Spark.Generator):
+        # Spark supports nested CTEs, unlike Hive
+        EXPRESSIONS_WITHOUT_NESTED_CTES = set()
+
 
 class RisingWave(Postgres):
     # Need to disable timestamp precision
@@ -518,6 +545,9 @@ Trino.Generator.TRANSFORMS |= {
     sge.FirstValue: rename_func("first_value"),
     sge.LastValue: rename_func("last_value"),
 }
+
+# Databricks supports nested CTEs, unlike Hive
+Databricks.Generator.EXPRESSIONS_WITHOUT_NESTED_CTES = set()
 
 Databricks.Generator.TRANSFORMS |= {
     # required because of https://github.com/tobymao/sqlglot/pull/4142
