@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     # pyodide doesn't ship with sqlite3 in the stdlib, which causes import
     # errors when trying to import it at the top level inside tools like marimo
     import sqlite3
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
     from pathlib import Path
 
     import pandas as pd
@@ -328,11 +328,18 @@ class Backend(
         return schema
 
     def _fetch_from_cursor(
-        self, cursor: sqlite3.Cursor, schema: sch.Schema
+        self, cursor: Iterable[tuple[Any, ...]], schema: sch.Schema
     ) -> pd.DataFrame:
         import pandas as pd
 
-        df = pd.DataFrame.from_records(cursor, columns=schema.names, coerce_float=True)
+        rows = list(cursor)
+        df = pd.DataFrame.from_records(rows, columns=schema.names, coerce_float=True)
+        for i, (name, dtype) in enumerate(schema.items()):
+            # pandas turns integers next to a null or a float into floats, which
+            # rounds the large ones, so take the exact values from the rows
+            if dtype.is_decimal() and df[name].dtype.kind == "f":
+                exact = pd.Series([row[i] for row in rows], dtype="object")
+                df[name] = exact.where(df[name].notna())
         return SQLitePandasData.convert_table(df, schema)
 
     @util.experimental
@@ -346,6 +353,7 @@ class Backend(
         chunk_size: int = 1_000_000,
         **_: Any,
     ) -> pa.ipc.RecordBatchReader:
+        import pandas as pd
         import pyarrow as pa
 
         self._run_pre_execute_hooks(expr)
@@ -354,7 +362,12 @@ class Backend(
         with self._safe_raw_sql(
             self.compile(expr, limit=limit, params=params)
         ) as cursor:
-            df = self._fetch_from_cursor(cursor, schema)
+            rows = list(cursor)
+        df = self._fetch_from_cursor(rows, schema)
+        for i, (name, dtype) in enumerate(schema.items()):
+            # a null turned these into floats, but pyarrow can keep them as integers
+            if dtype.is_integer() and df[name].dtype.kind == "f":
+                df[name] = pd.array([row[i] for row in rows], dtype="Int64")
         table = pa.Table.from_pandas(
             df, schema=schema.to_pyarrow(), preserve_index=False
         )

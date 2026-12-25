@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import date
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -99,3 +100,31 @@ def test_read_basic_types(db):
     assert t.schema() == ibis.schema(
         {"a": "int64", "b": "float64", "c": "bool", "d": "binary"}
     )
+
+
+@pytest.mark.parametrize(
+    ("column_type", "value"),
+    [("INTEGER", 2**53 + 1), ("DECIMAL(20, 0)", Decimal(2**53 + 1))],
+    ids=["integer", "decimal"],
+)
+def test_large_number_next_to_null(column_type, value):
+    con = ibis.sqlite.connect()
+    with con.begin() as cur:
+        cur.execute(f"CREATE TABLE t (x {column_type})")
+        # a float can't hold this integer
+        cur.execute("INSERT INTO t VALUES (9007199254740993), (NULL)")
+
+    assert con.table("t").to_pyarrow()["x"].to_pylist() == [value, None]
+
+
+def test_execute_decimal_with_large_integer():
+    con = ibis.sqlite.connect()
+    with con.begin() as cur:
+        cur.execute("CREATE TABLE t (x DECIMAL(20, 2))")
+        # sqlite stores the first number as an integer and the second as a float
+        cur.execute("INSERT INTO t VALUES (9007199254740993), (0.25)")
+
+    assert con.table("t").x.execute().tolist() == [
+        Decimal("9007199254740993.00"),
+        Decimal("0.25"),
+    ]
