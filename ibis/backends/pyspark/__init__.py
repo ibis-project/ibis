@@ -37,6 +37,7 @@ from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import AlterTable, RenameTable
 from ibis.expr.operations.udf import InputType
+from ibis.formats.pandas import strings_as_objects
 from ibis.legacy.udf.vectorized import _coerce_to_series
 
 try:
@@ -461,6 +462,12 @@ class Backend(
         # this is a workaround for PySpark's lack of support for arrow input
         # prior to PySpark 4.0
         data = op.data.to_frame()
+
+        # PySpark mishandles the pandas string dtype: a missing value becomes
+        # the text "NaN", and Spark Connect cannot convert a column that is
+        # backed by more than one pyarrow chunk. An object column of strings
+        # and None works in both.
+        data = strings_as_objects(data)
 
         if decimal_columns := [
             name for name, dtype in schema.items() if dtype.is_decimal()

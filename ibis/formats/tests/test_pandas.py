@@ -20,6 +20,7 @@ from ibis.formats.pandas import (  # noqa: E402
     PandasData,
     PandasSchema,
     PandasType,
+    strings_as_objects,
 )
 
 
@@ -503,3 +504,27 @@ def test_schema_doesnt_match_input_columns():
 def test_pandas_infer_string_no_warning():
     assert PandasType.to_ibis(pd.StringDtype()) == dt.String()
     assert PandasType.from_ibis(dt.string) is not None
+
+
+@pytest.mark.parametrize(
+    "strings",
+    [
+        param(["a", None], id="inferred"),
+        param(pd.array(["a", None], dtype="string"), id="string-dtype"),
+    ],
+)
+def test_strings_as_objects(strings):
+    # "self" is a column name that `DataFrame.assign` cannot take
+    df = pd.DataFrame({"s": strings, "self": strings, "f": [1.5, None]})
+    original = df.copy()
+
+    result = strings_as_objects(df)
+
+    # a missing string is None, whichever marker the string dtype uses for it
+    for col in ("s", "self"):
+        assert result[col].dtype == object
+        assert result[col].tolist() == ["a", None]
+    # the caller's frame is left as it was
+    tm.assert_frame_equal(df, original)
+    # the other columns keep their dtype and their missing-value marker
+    tm.assert_series_equal(result["f"], df["f"])

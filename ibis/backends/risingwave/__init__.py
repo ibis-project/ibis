@@ -605,6 +605,8 @@ class Backend(
         ).to_expr()
 
     def _register_in_memory_table(self, op: ops.InMemoryTable) -> None:
+        from ibis.formats.pandas import strings_as_objects
+
         schema = op.schema
         if null_columns := schema.null_fields:
             raise com.IbisTypeError(
@@ -624,7 +626,7 @@ class Backend(
         )
         create_stmt_sql = create_stmt.sql(self.dialect)
 
-        df = op.data.to_frame()
+        df = strings_as_objects(op.data.to_frame())
         data = df.itertuples(index=False)
         sql = self._build_insert_template(
             name, schema=schema, columns=True, placeholder="%s"

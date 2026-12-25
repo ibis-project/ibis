@@ -503,6 +503,8 @@ class Backend(
         super().drop_table(name, database=(catalog, db), force=force)
 
     def _register_in_memory_table(self, op: ops.InMemoryTable) -> None:
+        from ibis.formats.pandas import strings_as_objects
+
         schema = op.schema
         if null_columns := schema.null_fields:
             raise exc.IbisTypeError(
@@ -521,7 +523,7 @@ class Backend(
             properties=sge.Properties(expressions=[sge.TemporaryProperty()]),
         ).sql(self.name)
 
-        data = op.data.to_frame().replace(float("nan"), None)
+        data = strings_as_objects(op.data.to_frame()).replace(float("nan"), None)
         insert_stmt = self._build_insert_template(
             name, schema=schema, placeholder=":{i:d}"
         )

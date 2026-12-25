@@ -39,6 +39,37 @@ def _infer_string() -> bool:
     return not PANDAS_LT_3 or bool(pd.options.future.infer_string)
 
 
+def strings_as_objects(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert string-dtype columns to object columns with `None` for nulls.
+
+    Call this before passing the rows of `df` to a database driver. A driver
+    writes `None` as NULL, but may reject or mis-write the nulls of the pandas
+    string dtypes: `NaN` in the `str` dtype that pandas >= 3 infers, and
+    `pd.NA` in the `string` dtype.
+
+    Columns of any other dtype are left as they are, and `df` is not modified.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> df = pd.DataFrame({"s": pd.array(["a", None], dtype="string")})
+    >>> list(df.itertuples(index=False, name=None))
+    [('a',), (<NA>,)]
+    >>> list(strings_as_objects(df).itertuples(index=False, name=None))
+    [('a',), (None,)]
+    """
+    string_columns = [
+        name for name, dtype in df.dtypes.items() if isinstance(dtype, pd.StringDtype)
+    ]
+    if not string_columns:
+        return df
+    # not `assign`, which takes the names as keywords and so rejects "self"
+    df = df.copy(deep=False)
+    for col in string_columns:
+        df[col] = df[col].astype(object).where(df[col].notna(), None)
+    return df
+
+
 class PandasType(NumpyType):
     @classmethod
     def to_ibis(cls, typ, nullable=True):
