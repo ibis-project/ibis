@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, time
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -77,6 +78,9 @@ def test_timestamps(db, table, data):
         stamps = stamps.tz_localize(None)
     sol = pd.Series(stamps)
     assert res.equals(sol)
+    assert t.ts.to_pyarrow().to_pylist() == [
+        None if pd.isna(stamp) else stamp.to_pydatetime() for stamp in stamps
+    ]
 
 
 def test_type_map(db):
@@ -99,3 +103,48 @@ def test_read_basic_types(db):
     assert t.schema() == ibis.schema(
         {"a": "int64", "b": "float64", "c": "bool", "d": "binary"}
     )
+
+
+@pytest.mark.parametrize(
+    ("column_type", "value", "expected"),
+    [
+        # a float can't hold this integer
+        ("DECIMAL(20, 0)", 2**53 + 1, Decimal(2**53 + 1)),
+        ("TIMESTAMP", "2022-01-02 03:04:05 +01:00", datetime(2022, 1, 2, 2, 4, 5)),
+        ("DATE", "2022-01-02 03:04", date(2022, 1, 2)),
+        ("DATE", "", None),
+        ("TIME", "03:04:05.678", time(3, 4, 5, 678000)),
+        ("JSON", 1.5, "1.5"),
+    ],
+)
+def test_to_pyarrow_value_next_to_null(column_type, value, expected):
+    con = ibis.sqlite.connect()
+    with con.begin() as cur:
+        cur.execute(f"CREATE TABLE t (x {column_type})")
+        cur.execute("INSERT INTO t VALUES (?), (NULL)", (value,))
+
+    assert con.table("t").x.to_pyarrow().to_pylist() == [expected, None]
+
+
+def test_to_pyarrow_batches_leaves_no_open_cursor():
+    con = ibis.sqlite.connect()
+    with con.begin() as cur:
+        cur.execute("CREATE TABLE t AS SELECT 1 AS x UNION ALL SELECT 2")
+
+    reader = con.table("t").to_pyarrow_batches(chunk_size=1)
+    # sqlite can't drop a table while there is a cursor on it
+    con.drop_table("t")
+    assert reader.read_all()["x"].to_pylist() == [1, 2]
+
+
+def test_execute_decimal_with_large_integer():
+    con = ibis.sqlite.connect()
+    with con.begin() as cur:
+        cur.execute("CREATE TABLE t (x DECIMAL(20, 2))")
+        # sqlite stores the first number as an integer and the second as a float
+        cur.execute("INSERT INTO t VALUES (9007199254740993), (0.25)")
+
+    assert con.table("t").x.execute().tolist() == [
+        Decimal("9007199254740993.00"),
+        Decimal("0.25"),
+    ]
