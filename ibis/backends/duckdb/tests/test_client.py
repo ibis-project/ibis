@@ -518,3 +518,20 @@ def test_basic_enum_schema_inference(con, converter):
     t = con.table(name)
     assert t.e.type() == dt.string
     assert set(converter(t.e)) == {"a", "b"}
+
+
+def test_string_find_start_null():
+    con = ibis.duckdb.connect()
+    t = ibis.memtable(
+        {"s": ["hello", None, "world", ""], "start": [1, 1, 1, 1]},
+        schema={"s": "string", "start": "int64"},
+    )
+    assert con.to_pyarrow(t.s.find("l", 1)).to_pylist() == [2, None, 3, -1]
+    assert con.to_pyarrow(t.s.find("x", 1)).to_pylist() == [-1, None, -1, -1]
+    assert con.to_pyarrow(t.s.find(ibis.null("string"), 1)).to_pylist() == [
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert con.to_pyarrow(t.s.find("l", t.start)).to_pylist() == [2, None, 3, -1]

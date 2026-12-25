@@ -679,3 +679,24 @@ def test_struct_field_simplified(snapshot, accessor):
     for _i in range(5):
         s = ibis.struct({"i": accessor(s, "i") + 1, "s": accessor(s, "s") + "bar"})
     snapshot.assert_match(ibis.to_sql(s.i, dialect="duckdb"), "out.sql")
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    [
+        "duckdb",
+        "postgres",
+        "sqlite",
+        "datafusion",
+        "flink",
+        "pyspark",
+        "oracle",
+        "trino",
+        "bigquery",
+    ],
+)
+def test_string_find_with_start_preserves_null(dialect):
+    t = ibis.table({"s": "string", "sub": "string", "start": "int64"}, name="t")
+    sql = ibis.to_sql(t.s.find(t.sub, t.start), dialect=dialect)
+    assert "= 0" in sql
+    assert "COALESCE(" not in sql
