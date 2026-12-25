@@ -306,7 +306,13 @@ class FlinkCompiler(SQLGlotCompiler):
     def visit_MapGet(self, op, *, arg, key, default):
         if default is NULL:
             default = self.cast(default, op.dtype)
-        return self.f.coalesce(arg[self.cast(key, op.arg.dtype.key_type)], default)
+        # look the key up in the map's keys rather than index the map: Flink
+        # 2.x can't index the result of MAP_FROM_ARRAYS (FLINK-40726).
+        # Reversing finds the last of any duplicate keys, as indexing did
+        keys = self.f.array_reverse(self.f.map_keys(arg))
+        values = self.f.array_reverse(self.f.map_values(arg))
+        position = self.f.array_position(keys, self.cast(key, op.arg.dtype.key_type))
+        return self.f.coalesce(values[position], default)
 
     def visit_ArraySlice(self, op, *, arg, start, stop):
         args = [arg, self.if_(start >= 0, start + 1, start)]
