@@ -59,6 +59,26 @@ assert "{module}" not in sys.modules
     subprocess.run([sys.executable, "-c", script], check=True)
 
 
+def test_import_without_sqlglot_singlestore_dialect():
+    # make the import fail the way it does with SQLGlot < 27.3.1, which
+    # predates the SingleStore dialect
+    script = """\
+import sys
+sys.modules["sqlglot.dialects.singlestore"] = None
+
+import ibis
+import sqlglot as sg
+
+t = ibis.table({"a": "int64"}, name="t")
+assert "FROM `t`" in ibis.to_sql(t, dialect="singlestoredb")
+assert 'FROM "t"' in ibis.to_sql(t, dialect="duckdb")
+
+# the backend also looks the dialect up by name
+assert sg.to_identifier("t", quoted=True).sql("singlestore") == "`t`"
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
 def test_ibis_na_deprecation_warning():
     with pytest.warns(
         DeprecationWarning, match="The 'ibis.NA' constant is deprecated as of v9.1"
