@@ -1931,16 +1931,19 @@ def test_memtable_from_mapping_of_pyarrow(make):
 
 
 @pytest.mark.parametrize(
-    "kwargs",
-    [{"columns": ["b"]}, {"schema": {"b": "int64"}}],
+    ("kwargs", "dtype"),
+    [({"columns": ["b"]}, "int64"), ({"schema": {"b": "int32"}}, "int32")],
     ids=["columns", "schema"],
 )
-def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs):
+def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs, dtype):
     pa = pytest.importorskip("pyarrow")
 
     t = ibis.memtable({"a": pa.array([1]), "b": pa.array([2])}, **kwargs)
-    assert t.schema() == ibis.schema({"b": "int64"})
-    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"b": [2]}
+    assert t.schema() == ibis.schema({"b": dtype})
+
+    result = t.op().data.to_pyarrow(t.schema())
+    assert result.schema == t.schema().to_pyarrow()
+    assert result.to_pydict() == {"b": [2]}
 
 
 def test_memtable_filter():
