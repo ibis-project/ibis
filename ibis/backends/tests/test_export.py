@@ -487,6 +487,17 @@ def test_to_pyarrow_decimal(backend, dtype, pyarrow_dtype):
 
 
 @pytest.mark.notyet(
+    ["flink", "impala", "pyspark", "singlestoredb"],
+    raises=AssertionError,
+    reason="the values go through pandas, which turns integers next to a null into floats",
+)
+def test_to_pyarrow_large_integer_next_to_null(alltypes):
+    value = 2**53 + 1  # a float can't hold it
+    expr = (alltypes.int_col == 3).ifelse(value, None)
+    assert set(expr.to_pyarrow().to_pylist()) == {value, None}
+
+
+@pytest.mark.notyet(
     [
         "flink",
         "impala",

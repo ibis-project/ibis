@@ -25,7 +25,7 @@ from ibis.backends import (
 from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import C
-from ibis.backends.sqlite.converter import SQLitePandasData
+from ibis.backends.sqlite.converter import SQLitePandasData, convert_values
 from ibis.backends.sqlite.udf import ignore_nulls, register_all
 
 if TYPE_CHECKING:
@@ -328,7 +328,7 @@ class Backend(
         return schema
 
     def _fetch_from_cursor(
-        self, cursor: Iterable[tuple[Any, ...]], schema: sch.Schema
+        self, cursor: sqlite3.Cursor, schema: sch.Schema
     ) -> pd.DataFrame:
         import pandas as pd
 
@@ -342,6 +342,20 @@ class Backend(
                 df[name] = exact.where(df[name].notna())
         return SQLitePandasData.convert_table(df, schema)
 
+    def _cursor_batches(
+        self,
+        expr: ir.Expr,
+        params: Mapping[ir.Scalar, Any] | None = None,
+        limit: int | str | None = None,
+        chunk_size: int = 1 << 20,
+    ) -> Iterable[Iterable[tuple]]:
+        types = expr.as_table().schema().types
+
+        for batch in super()._cursor_batches(
+            expr, params=params, limit=limit, chunk_size=chunk_size
+        ):
+            yield zip(*map(convert_values, zip(*batch), types))
+
     @util.experimental
     def to_pyarrow_batches(
         self,
@@ -351,27 +365,16 @@ class Backend(
         params: Mapping[ir.Scalar, Any] | None = None,
         limit: int | str | None = None,
         chunk_size: int = 1_000_000,
-        **_: Any,
+        **kwargs: Any,
     ) -> pa.ipc.RecordBatchReader:
-        import pandas as pd
         import pyarrow as pa
 
-        self._run_pre_execute_hooks(expr)
-
-        schema = expr.as_table().schema()
-        with self._safe_raw_sql(
-            self.compile(expr, limit=limit, params=params)
-        ) as cursor:
-            rows = list(cursor)
-        df = self._fetch_from_cursor(rows, schema)
-        for i, (name, dtype) in enumerate(schema.items()):
-            # a null turned these into floats, but pyarrow can keep them as integers
-            if dtype.is_integer() and df[name].dtype.kind == "f":
-                df[name] = pd.array([row[i] for row in rows], dtype="Int64")
-        table = pa.Table.from_pandas(
-            df, schema=schema.to_pyarrow(), preserve_index=False
+        reader = super().to_pyarrow_batches(
+            expr, params=params, limit=limit, chunk_size=chunk_size, **kwargs
         )
-        return table.to_reader(max_chunksize=chunk_size)
+        # an open cursor locks the tables, and only works in the thread that
+        # created it, so read everything now
+        return pa.ipc.RecordBatchReader.from_batches(reader.schema, list(reader))
 
     def _generate_create_table(self, table: sge.Table, schema: sch.Schema):
         target = sge.Schema(
