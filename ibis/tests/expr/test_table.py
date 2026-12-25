@@ -1946,6 +1946,16 @@ def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs, dtype):
     assert result.to_pydict() == {"b": [2]}
 
 
+def test_memtable_from_pyarrow_table_applies_schema():
+    pa = pytest.importorskip("pyarrow")
+
+    t = ibis.memtable(pa.table({"a": [1]}), schema={"a": "int32"})
+
+    result = t.op().data.to_pyarrow(t.schema())
+    assert result.schema == t.schema().to_pyarrow()
+    assert result.to_pydict() == {"a": [1]}
+
+
 def test_memtable_filter():
     pytest.importorskip("pandas")
     # Mostly just a smoketest, this used to error on construction
