@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pytest
+import sqlglot as sg
 from pytest import param
 
 import ibis
+from ibis.backends.sql.dialects import Flink
 
 
 def test_sum(simple_table, assert_sql):
@@ -106,3 +108,30 @@ def test_timestamp_cast_to_seconds_respects_unit():
     expr = ibis.now()
     compiled = ibis.to_sql(expr.cast("timestamp('s')"), dialect="flink")
     assert "yyyy-MM-dd HH:mm:ss.SSS" not in compiled
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        param("SELECT map('a', 1, 'b', 2)", "SELECT MAP['a', 1, 'b', 2]", id="pairs"),
+        param(
+            "SELECT map_from_arrays(array('a', 'b'), array(1, 2))",
+            "SELECT MAP['a', 1, 'b', 2]",
+            id="arrays",
+        ),
+        param(
+            # Flink rejects this; pairing up the entries of `MAP[...]` would
+            # drop the unmatched key instead
+            "SELECT map_from_arrays(array('a', 'b'), array(1))",
+            "SELECT MAP_FROM_ARRAYS(ARRAY['a', 'b'], ARRAY[1])",
+            id="mismatched_lengths",
+        ),
+        param(
+            "SELECT map_from_arrays(ks, vs) FROM t",
+            "SELECT MAP_FROM_ARRAYS(ks, vs) FROM t",
+            id="columns",
+        ),
+    ],
+)
+def test_transpile_map(sql, expected):
+    assert sg.parse_one(sql, read="spark").sql(Flink) == expected
