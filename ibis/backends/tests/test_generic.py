@@ -1197,11 +1197,6 @@ def test_typeof(con):
     raises=PsycoPg2InternalError,
     reason="https://github.com/risingwavelabs/risingwave/issues/1343",
 )
-@pytest.mark.notyet(
-    ["mssql"],
-    raises=PyODBCProgrammingError,
-    reason="naked IN queries are not supported",
-)
 def test_isin_uncorrelated_simple(con):
     u1 = ibis.memtable({"id": [1, 2, 3]})
     a = ibis.memtable({"id": [1, 2]})
@@ -1222,11 +1217,6 @@ def test_isin_uncorrelated_simple(con):
     ["risingwave"],
     raises=PsycoPg2InternalError,
     reason="https://github.com/risingwavelabs/risingwave/issues/1343",
-)
-@pytest.mark.notyet(
-    ["mssql"],
-    raises=PyODBCProgrammingError,
-    reason="naked IN queries are not supported",
 )
 def test_isin_uncorrelated(
     backend, batting, awards_players, batting_df, awards_players_df

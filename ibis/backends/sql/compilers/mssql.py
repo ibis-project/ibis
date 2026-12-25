@@ -61,6 +61,41 @@ def rewrite_rows_range_order_by_window(_, **kwargs):
     return _.copy(order_by=(_.func.arg,))
 
 
+def _is_predicate(arg: sge.Expression) -> bool:
+    return isinstance(
+        arg.unnest(), (sge.Predicate, sge.Connector, sge.Not, sge.Boolean)
+    )
+
+
+def _predicate_case(
+    arg: sge.Expression, true: sge.Expression, false: sge.Expression
+) -> sge.Case:
+    # UNKNOWN matches neither branch and falls through to NULL.
+    return sge.Case(
+        ifs=[sge.If(this=arg, true=true), sge.If(this=arg.not_(), true=false)]
+    )
+
+
+def _as_scalar(op: ops.Value, arg: sge.Expression) -> sge.Expression:
+    """Convert a search condition to 1, 0, or NULL in a scalar position."""
+    if isinstance(literal := arg.unnest(), sge.Boolean):
+        return sge.convert(int(literal.this))
+    if _is_predicate(arg):
+        if isinstance(
+            op, (ops.IsNull, ops.NotNull, ops.IdenticalTo, ops.ExistsSubquery)
+        ):
+            return sge.If(this=arg, true=sge.convert(1), false=sge.convert(0))
+        # A field is already projected. An inline expression or subquery
+        # would be repeated in both branches of the CASE below.
+        if op.find(ops.Impure, filter=~p.Field):
+            raise com.UnsupportedOperationError(
+                "Converting this SQL Server predicate to a scalar would evaluate "
+                "a volatile operand twice"
+            )
+        return _predicate_case(arg, sge.convert(1), sge.convert(0))
+    return arg
+
+
 def _boolean_to_string_case(arg: sge.Expression) -> sge.Case:
     # A predicate cannot appear as a scalar CASE operand in T-SQL, so a
     # predicate operand takes the searched form and a bit-valued operand the
@@ -69,12 +104,9 @@ def _boolean_to_string_case(arg: sge.Expression) -> sge.Case:
     # branch of either form, so it stays NULL.
     # T-SQL renders a boolean literal as the predicate (1 = 1), so it takes
     # the searched form too.
-    if isinstance(arg.unnest(), (sge.Predicate, sge.Connector, sge.Not, sge.Boolean)):
-        return sge.Case(
-            ifs=[
-                sge.If(this=arg, true=sge.Literal.string("true")),
-                sge.If(this=sge.Not(this=arg), true=sge.Literal.string("false")),
-            ]
+    if _is_predicate(arg):
+        return _predicate_case(
+            arg, sge.Literal.string("true"), sge.Literal.string("false")
         )
     return sge.Case(
         this=arg,
@@ -201,6 +233,25 @@ class MSSQLCompiler(SQLGlotCompiler):
         if conversions:
             table_expr = table_expr.mutate(**conversions)
         return super().to_sqlglot(table_expr, limit=limit, params=params)
+
+    def visit_IfElse(self, op, *, bool_expr, true_expr, false_null_expr):
+        condition = bool_expr if _is_predicate(bool_expr) else bool_expr.neq(0)
+        result = self.if_(
+            condition,
+            _as_scalar(op.true_expr, true_expr),
+            _as_scalar(op.false_null_expr, false_null_expr),
+        )
+        if op.dtype.is_boolean():
+            # The arms are scalar values. Let SQLGlot compare the result with
+            # zero when a surrounding AND, OR, or WHERE needs a predicate.
+            result.type = "INT"
+        return result
+
+    def visit_IsNull(self, op, *, arg):
+        return super().visit_IsNull(op, arg=_as_scalar(op.arg, arg))
+
+    def visit_NotNull(self, op, *, arg):
+        return super().visit_NotNull(op, arg=_as_scalar(op.arg, arg))
 
     def visit_RandomScalar(self, op):
         # By default RAND() will generate the same value for all calls within a
@@ -541,6 +592,10 @@ class MSSQLCompiler(SQLGlotCompiler):
         result = parent
 
         if selections:
+            selections = {
+                name: _as_scalar(op.selections[name], value)
+                for name, value in selections.items()
+            }
             result = sg.select(*self._cleanup_names(selections), copy=False).from_(
                 result, copy=False
             )
