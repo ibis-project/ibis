@@ -711,3 +711,22 @@ def test_unreasonably_long_name():
         match="BigQuery does not allow column names longer than 300 characters",
     ):
         ibis.to_sql(expr, dialect="bigquery")
+
+
+def test_windowed_collect(snapshot):
+    t = ibis.table({"seq": "int64", "v": "int64"}, name="readings")
+    window = ibis.window(order_by=t.seq, preceding=1, following=0)
+    expr = t.select(
+        t.seq,
+        vals=t.v.collect().over(window),
+        filtered=t.v.collect(where=t.v > 2).over(window),
+    )
+    snapshot.assert_match(to_sql(expr), "out.sql")
+
+
+def test_collect_null_handling():
+    t = ibis.table({"v": "int64"}, name="readings")
+    assert "IGNORE NULLS" in to_sql(t.v.collect())
+    sql = to_sql(t.v.collect(include_null=True).over(ibis.window()))
+    assert "IGNORE NULLS" not in sql
+    assert "UNNEST" not in sql
