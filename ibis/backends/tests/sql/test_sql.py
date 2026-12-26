@@ -679,3 +679,20 @@ def test_struct_field_simplified(snapshot, accessor):
     for _i in range(5):
         s = ibis.struct({"i": accessor(s, "i") + 1, "s": accessor(s, "s") + "bar"})
     snapshot.assert_match(ibis.to_sql(s.i, dialect="duckdb"), "out.sql")
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected"),
+    [
+        param("clickhouse", 'EXCEPT ("c", "g", "m", "q", "s")', id="clickhouse"),
+        param("snowflake", 'EXCLUDE ("c", "g", "m", "q", "s")', id="snowflake"),
+        param("bigquery", "EXCEPT (`c`, `g`, `m`, `q`, `s`)", id="bigquery"),
+        param("duckdb", 'EXCLUDE ("c", "g", "m", "q", "s")', id="duckdb"),
+    ],
+)
+def test_drop_columns_star_except_order(dialect, expected):
+    # GH12253: the excluded columns follow the parent's column order, not the
+    # iteration order of a frozenset, which changes with PYTHONHASHSEED
+    t = ibis.table(dict.fromkeys("abcdefghijklmnopqrst", "string"), name="t")
+    expr = t.drop("q", "c", "m", "g", "s")
+    assert expected in ibis.to_sql(expr, dialect=dialect)

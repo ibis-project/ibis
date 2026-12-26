@@ -644,7 +644,11 @@ class DuckDBCompiler(SQLGlotCompiler):
         # SELECT * EXCLUDE (a) FROM t JOIN s ON id
         #
         # then that means "exclude all columns named `a`"
-        excludes = [sg.column(column, quoted=quoted) for column in columns_to_drop]
+        excludes = [
+            sg.column(column, quoted=quoted)
+            for column in op.parent.schema.names
+            if column in columns_to_drop
+        ]
         star = sge.Star(**{EXCEPT_ARG: excludes})
         table = sg.to_identifier(parent.alias_or_name, quoted=quoted)
         column = sge.Column(this=star, table=table)
