@@ -15,6 +15,7 @@ past = pytest.importorskip("pyarrow.tests.strategies")
 
 ipa = pytest.importorskip("ibis.formats.pyarrow")
 
+PyArrowData = ipa.PyArrowData
 PyArrowSchema = ipa.PyArrowSchema
 PyArrowType = ipa.PyArrowType
 
@@ -282,3 +283,101 @@ def test_schema___arrow_c_schema__():
     schema = ibis.schema({"a": dt.int64, "b": dt.string, "c": dt.boolean})
     pa_schema = pa.schema(schema)
     assert pa_schema == schema.to_pyarrow()
+
+
+@pytest.mark.skipif(
+    not hasattr(pa, "json_"),
+    reason="pyarrow doesn't support the arrow.json extension type",
+)
+@pytest.mark.parametrize(
+    "storage_type_fn", [None, "string", "large_string", "string_view"]
+)
+@pytest.mark.parametrize("nullable", [True, False])
+def test_json_extension_type(storage_type_fn, nullable):
+    arrow_type = (
+        pa.json_()
+        if storage_type_fn is None
+        else pa.json_(getattr(pa, storage_type_fn)())
+    )
+    expected = dt.JSON(nullable=nullable)
+
+    assert PyArrowType.to_ibis(arrow_type, nullable=nullable) == expected
+    assert ibis.dtype(arrow_type, nullable=nullable) == expected
+    assert PyArrowType.from_ibis(expected) == pa.string()
+
+    assert PyArrowType.to_ibis(
+        pa.list_(pa.field("item", arrow_type, nullable=nullable))
+    ) == dt.Array(expected)
+    assert PyArrowType.to_ibis(
+        pa.struct([pa.field("j", arrow_type, nullable=nullable)])
+    ) == dt.Struct({"j": expected})
+
+
+@pytest.mark.skipif(
+    not hasattr(pa, "json_"),
+    reason="pyarrow doesn't support the arrow.json extension type",
+)
+@pytest.mark.parametrize("storage_type_fn", ["string", "large_string", "string_view"])
+def test_json_extension_schema_and_data(storage_type_fn):
+    arrow_type = pa.json_(getattr(pa, storage_type_fn)())
+    arrow_schema = pa.schema(
+        [
+            pa.field("j_null", arrow_type, nullable=True),
+            pa.field("j_nonnull", arrow_type, nullable=False),
+        ]
+    )
+    expected_schema = ibis.schema(
+        {
+            "j_null": dt.JSON(nullable=True),
+            "j_nonnull": dt.JSON(nullable=False),
+        }
+    )
+
+    assert PyArrowSchema.to_ibis(arrow_schema) == expected_schema
+    assert ibis.schema(arrow_schema) == expected_schema
+    assert expected_schema.to_pyarrow() == pa.schema(
+        [
+            pa.field("j_null", pa.string(), nullable=True),
+            pa.field("j_nonnull", pa.string(), nullable=False),
+        ]
+    )
+
+    values = ['{"a": 1}', "[1, 2]", None]
+    arr = pa.array(values, type=arrow_type)
+    chunked = pa.chunked_array([arr])
+
+    assert PyArrowData.infer_scalar(arr[0]) == dt.json
+    assert PyArrowData.infer_scalar(arr[2]) == dt.json
+    assert PyArrowData.infer_column(arr) == dt.json
+    assert PyArrowData.infer_column(chunked) == dt.json
+    assert PyArrowData.infer_column(pa.chunked_array([], type=arrow_type)) == dt.json
+
+    assert PyArrowData.convert_scalar(arr[0], dt.json) == pa.scalar(
+        '{"a": 1}', type=pa.string()
+    )
+    assert PyArrowData.convert_scalar(arr[2], dt.json) == pa.scalar(
+        None, type=pa.string()
+    )
+    assert PyArrowData.convert_column(arr, dt.json) == pa.array(
+        values, type=pa.string()
+    )
+    assert PyArrowData.convert_column(chunked, dt.json) == pa.chunked_array(
+        [pa.array(values, type=pa.string())]
+    )
+
+    table = pa.table({"j": arr})
+    expected_table_schema = ibis.schema({"j": dt.json})
+    assert sch.infer(table) == expected_table_schema
+    assert PyArrowData.infer_table(table) == expected_table_schema
+
+    converted = PyArrowData.convert_table(table, expected_table_schema)
+    assert converted.schema == pa.schema([pa.field("j", pa.string(), nullable=True)])
+    assert converted["j"].to_pylist() == values
+
+    assert ibis.memtable(table).schema() == expected_table_schema
+    assert ibis.memtable({"j": arr}).schema() == expected_table_schema
+
+
+def test_to_ibis_without_json_extension_type(monkeypatch):
+    monkeypatch.delattr(pa, "JsonType", raising=False)
+    assert PyArrowType.to_ibis(pa.string()) == dt.string
