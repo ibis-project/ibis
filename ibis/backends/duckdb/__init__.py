@@ -1734,6 +1734,7 @@ class Backend(
 
         options = f"FORMAT JSON, ARRAY TRUE, {', '.join(opts)}"
 
+        self._run_pre_execute_hooks(expr)
         self.raw_sql(f"COPY ({self.compile(expr)}) TO '{path!s}' ({options})")
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:

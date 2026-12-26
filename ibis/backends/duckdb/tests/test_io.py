@@ -474,3 +474,12 @@ def test_roundtrip_xlsx_with_sheet(con, tmp_path):
     assert ncolumns == 5
     assert t.columns == ft.columns[:ncolumns]
     assert t.count().execute() == 2
+
+
+def test_to_json_in_memory_table(tmp_path):
+    con = ibis.duckdb.connect()
+    path = tmp_path / "out.json"
+
+    con.to_json(ibis.memtable({"a": [1, 2]}), path)
+
+    assert con.read_json(path).to_pyarrow().to_pydict() == {"a": [1, 2]}
