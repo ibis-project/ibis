@@ -738,7 +738,7 @@ class BigQueryCompiler(SQLGlotCompiler):
             self.f.generate_timestamp_array, start, stop, step, op.step.dtype
         )
 
-    def visit_First(self, op, *, arg, where, order_by, include_null):
+    def visit_FirstLast(self, op, *, arg, where, order_by, include_null):
         if where is not None:
             arg = self.if_(where, arg, NULL)
             if include_null:
@@ -747,23 +747,11 @@ class BigQueryCompiler(SQLGlotCompiler):
                     "by bigquery"
                 )
 
-        if order_by:
-            arg = sge.Order(this=arg, expressions=order_by)
-
-        if not include_null:
-            arg = sge.IgnoreNulls(this=arg)
-
-        array = self.f.array_agg(sge.Limit(this=arg, expression=sge.convert(1)))
-        return array[self.f.safe_offset(0)]
-
-    def visit_Last(self, op, *, arg, where, order_by, include_null):
-        if where is not None:
-            arg = self.if_(where, arg, NULL)
-            if include_null:
-                raise com.UnsupportedOperationError(
-                    "Combining `include_null=True` and `where` is not supported "
-                    "by bigquery"
-                )
+        # BigQuery cannot aggregate arrays directly. Keep null arrays null
+        # so IGNORE NULLS still skips them after wrapping.
+        if op.arg.dtype.is_array():
+            wrapped = sge.Struct(expressions=[arg.as_("value")])
+            arg = wrapped if include_null else self.if_(arg.is_(NULL), NULL, wrapped)
 
         if order_by:
             arg = sge.Order(this=arg, expressions=order_by)
@@ -771,8 +759,17 @@ class BigQueryCompiler(SQLGlotCompiler):
         if not include_null:
             arg = sge.IgnoreNulls(this=arg)
 
-        array = self.f.array_reverse(self.f.array_agg(arg))
-        return array[self.f.safe_offset(0)]
+        if isinstance(op, ops.First):
+            array = self.f.array_agg(sge.Limit(this=arg, expression=sge.convert(1)))
+        else:
+            array = self.f.array_reverse(self.f.array_agg(arg))
+
+        result = array[self.f.safe_offset(0)]
+        if op.arg.dtype.is_array():
+            return sge.Dot(this=result, expression=sg.to_identifier("value"))
+        return result
+
+    visit_First = visit_Last = visit_FirstLast
 
     def visit_ArrayStringJoin(self, op, *, arg, sep):
         return self.if_(
