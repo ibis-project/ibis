@@ -730,3 +730,15 @@ def test_collect_null_handling():
     sql = to_sql(t.v.collect(include_null=True).over(ibis.window()))
     assert "IGNORE NULLS" not in sql
     assert "UNNEST" not in sql
+
+
+@pytest.mark.parametrize("include_null", [False, True])
+@pytest.mark.parametrize("option", ["distinct", "order_by"])
+def test_windowed_collect_unsupported_clauses(include_null, option):
+    t = ibis.table({"seq": "int64", "v": "int64"}, name="readings")
+    kwargs = {"distinct": True} if option == "distinct" else {"order_by": t.seq}
+    expr = t.v.collect(include_null=include_null, **kwargs).over(
+        ibis.window(order_by=t.seq, preceding=1, following=0)
+    )
+    with pytest.raises(com.UnsupportedOperationError, match="windowed collect"):
+        to_sql(expr)
