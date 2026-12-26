@@ -264,12 +264,14 @@ def _ibis_string_ascii(string):
 
 @udf
 def _ibis_rpad(string, width, pad):
-    return string.ljust(width, pad)
+    n = max(width - len(string), 0)
+    return string + (pad * n)[:n]
 
 
 @udf
 def _ibis_lpad(string, width, pad):
-    return string.rjust(width, pad)
+    n = max(width - len(string), 0)
+    return (pad * n)[:n] + string
 
 
 @udf
@@ -299,7 +301,7 @@ def _ibis_regex_replace(string, pattern, replacement):
 def _ibis_regex_extract(string, pattern, index):
     """Extract match of regular expression `pattern` from `string` at `index`."""
     result = re.search(pattern, string)
-    if result is not None and 0 <= index <= (result.lastindex or -1):
+    if result is not None and 0 <= index <= result.re.groups:
         return result.group(index)
     return None
 
@@ -386,7 +388,7 @@ class _ibis_var:
 
     def finalize(self):
         count = self.count
-        if count:
+        if count > self.offset:
             return self.sum_of_squares_of_differences / (count - self.offset)
         return None
 
