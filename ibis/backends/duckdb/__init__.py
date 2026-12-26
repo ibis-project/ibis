@@ -34,6 +34,7 @@ from ibis.backends import (
 from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
+from ibis.backends.sql.compilers.duckdb import GEOMETRY_OUTPUT
 from ibis.expr.operations.udf import InputType
 
 if TYPE_CHECKING:
@@ -476,6 +477,15 @@ class Backend(
             self.settings["python_enable_replacements"] = False
 
         self._record_batch_readers_consumed = {}
+
+    @contextlib.contextmanager
+    def _geometry_as_text(self):
+        """Compile geometry columns to WKT rather than WKB, for text file formats."""
+        token = GEOMETRY_OUTPUT.set("st_astext")
+        try:
+            yield
+        finally:
+            GEOMETRY_OUTPUT.reset(token)
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1161,6 +1171,10 @@ class Backend(
         -----
         Requires DuckDB >= 1.2.0.
 
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
+
         See Also
         --------
         [DuckDB's `excel` extension docs for writing](https://duckdb.org/docs/stable/extensions/excel.html#writing-xlsx-files)
@@ -1176,7 +1190,8 @@ class Backend(
         True
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        with self._geometry_as_text():
+            query = self.compile(expr, params=params)
         kwargs["sheet"] = sheet
         kwargs["header"] = header
         args = ["FORMAT 'xlsx'"]
@@ -1580,9 +1595,16 @@ class Backend(
             Whether to write the column names as the first line of the CSV file.
         kwargs
             DuckDB CSV writer arguments. https://duckdb.org/docs/data/csv/overview.html#parameters
+
+        Notes
+        -----
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        with self._geometry_as_text():
+            query = self.compile(expr, params=params)
         args = [
             "FORMAT 'csv'",
             f"HEADER {int(header)}",
@@ -1725,6 +1747,12 @@ class Backend(
             Date format string.
         timestampformat
             Timestamp format string.
+
+        Notes
+        -----
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
         """
         opts = [f"COMPRESSION '{compression.upper()}'"]
         if dateformat:
@@ -1735,7 +1763,9 @@ class Backend(
         options = f"FORMAT JSON, ARRAY TRUE, {', '.join(opts)}"
 
         self._run_pre_execute_hooks(expr)
-        self.raw_sql(f"COPY ({self.compile(expr)}) TO '{path!s}' ({options})")
+        with self._geometry_as_text():
+            query = self.compile(expr)
+        self.raw_sql(f"COPY ({query}) TO '{path!s}' ({options})")
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:
         rows = self.con.sql(f"DESCRIBE {query}").to_arrow_table().to_pydict()

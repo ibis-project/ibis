@@ -483,3 +483,39 @@ def test_to_json_in_memory_table(tmp_path):
     con.to_json(ibis.memtable({"a": [1, 2]}), path)
 
     assert con.read_json(path).to_pyarrow().to_pydict() == {"a": [1, 2]}
+
+
+@pytest.mark.parametrize(
+    "fmt",
+    [
+        "csv",
+        "json",
+        param(
+            "xlsx",
+            marks=[
+                pytest.mark.xfail(
+                    LINUX and SANDBOXED,
+                    reason="nix on linux cannot download duckdb extensions",
+                ),
+                pytest.mark.skipif(
+                    parse_version(duckdb.__version__) < parse_version("1.2"),
+                    reason="the excel extension needs DuckDB 1.2",
+                ),
+            ],
+        ),
+    ],
+)
+def test_export_geometry_as_wkt(fmt, tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql(
+        "CREATE TABLE points AS "
+        "SELECT * FROM (VALUES (1, ST_Point(1.5, 2)), (2, NULL)) AS v(id, geom)"
+    )
+    path = tmp_path / f"out.{fmt}"
+    kwargs = {"header": True} if fmt == "xlsx" else {}
+
+    getattr(con, f"to_{fmt}")(con.table("points"), path, **kwargs)
+
+    result = getattr(con, f"read_{fmt}")(path).order_by("id")
+    assert result.to_pyarrow()["geom"].to_pylist() == ["POINT (1.5 2)", None]
