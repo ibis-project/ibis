@@ -115,11 +115,13 @@ def _filter_windowed_collect(_):
     windows = {}
     for window in _.find_below(ops.WindowFunction, filter=ops.Value):
         func = window.func
-        if isinstance(func, ops.ArrayCollect) and not func.include_null:
+        if isinstance(func, ops.ArrayCollect):
             if func.distinct or func.order_by:
                 raise com.UnsupportedOperationError(
                     "BigQuery does not support distinct or ordered windowed collect"
                 )
+            if func.include_null:
+                continue
             arg = func.arg
             if func.where is not None:
                 arg = func.where.to_expr().ifelse(arg.to_expr(), None).op()
