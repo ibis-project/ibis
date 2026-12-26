@@ -37,7 +37,7 @@ from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
 from ibis.expr.operations.udf import InputType
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, MutableMapping, Sequence
 
     import pandas as pd
     import polars as pl
@@ -1372,6 +1372,8 @@ class Backend(
         For analytics use cases this is usually nothing to fret about. In some cases you
         may need to explicit release the cursor.
 
+        Each batch is cast to the schema of `expr`, as `to_pyarrow` does.
+
         Parameters
         ----------
         expr
@@ -1386,9 +1388,81 @@ class Backend(
         import pyarrow as pa
         import pyarrow_hotfix  # noqa: F401
 
+        from ibis.backends.duckdb.converter import DuckDBPyArrowData
+
+        table_expr = expr.as_table()
+        batches = self._to_duckdb_batches(
+            table_expr, params=params, limit=limit, chunk_size=chunk_size
+        )
+
+        def cast_batches():
+            # DuckDB's Arrow types don't always match the ibis schema, e.g. an
+            # integer sum is a HUGEINT. `from_batches` doesn't check the batches
+            # it is given, and consumers of the Arrow C stream interface read
+            # them according to the reader's schema.
+            for batch in batches:
+                table = table_expr.__pyarrow_result__(
+                    pa.Table.from_batches([batch]), data_mapper=DuckDBPyArrowData
+                )
+                yield from table.to_batches()
+
+        return pa.ipc.RecordBatchReader.from_batches(
+            table_expr.schema().to_pyarrow(), cast_batches()
+        )
+
+    def to_pandas_batches(
+        self,
+        expr: ir.Expr,
+        /,
+        *,
+        params: Mapping[ir.Scalar, Any] | None = None,
+        limit: int | str | None = None,
+        chunk_size: int = 1_000_000,
+        **_: Any,
+    ) -> Iterator[pd.DataFrame | pd.Series | Any]:
+        """Execute an Ibis expression and return an iterator of pandas `DataFrame`s.
+
+        Parameters
+        ----------
+        expr
+            Ibis expression to execute.
+        params
+            Mapping of scalar parameter expressions to value.
+        limit
+            An integer to effect a specific row limit. A value of `None` means
+            no limit. The default is in `ibis/config.py`.
+        chunk_size
+            The number of rows to fetch per batch
+
+        Returns
+        -------
+        Iterator[pd.DataFrame]
+            An iterator of pandas `DataFrame`s.
+        """
+        from ibis.formats.pandas import PandasData
+
+        table_expr = expr.as_table()
+        schema = table_expr.schema()
+        # convert DuckDB's batches, not those of `to_pyarrow_batches`: pandas can
+        # hold some values, such as intervals, that pyarrow can't cast
+        yield from (
+            expr.__pandas_result__(PandasData.convert_table(batch.to_pandas(), schema))
+            for batch in self._to_duckdb_batches(
+                table_expr, params=params, limit=limit, chunk_size=chunk_size
+            )
+        )
+
+    def _to_duckdb_batches(
+        self,
+        expr: ir.Table,
+        *,
+        params: Mapping[ir.Scalar, Any] | None,
+        limit: int | str | None,
+        chunk_size: int,
+    ) -> Iterator[pa.RecordBatch]:
+        """Execute `expr` and return record batches in DuckDB's own Arrow types."""
         self._run_pre_execute_hooks(expr)
-        table = expr.as_table()
-        sql = self.compile(table, limit=limit, params=params)
+        sql = self.compile(expr, limit=limit, params=params)
 
         if vparse(self.version) >= vparse("2"):
             # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
@@ -1403,9 +1477,7 @@ class Backend(
             def batch_producer(cur):
                 yield from cur.fetch_record_batch(rows_per_batch=chunk_size)
 
-        return pa.ipc.RecordBatchReader.from_batches(
-            expr.as_table().schema().to_pyarrow(), batch_producer(result)
-        )
+        return batch_producer(result)
 
     def to_pyarrow(
         self,
