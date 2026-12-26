@@ -334,11 +334,13 @@ class Backend(
         # SQLGlot has a bug that forces capitalization of
         # `dm_exec_describe_first_result_set`, so we can't even use its builder
         # APIs. That doesn't really solve the injection problem though.
+        # CLR user-defined types report a NULL `system_type_name`;
+        # `user_type_name` carries the type name for those columns.
         query = f"""
         SELECT
           name,
           is_nullable,
-          system_type_name,
+          COALESCE(system_type_name, user_type_name),
           precision,
           scale,
           error_number,
@@ -362,9 +364,14 @@ class Backend(
             if err_num is not None:
                 raise com.IbisInputError(f".sql failed with message: {err_msg}")
 
-            newtyp = self.compiler.type_mapper.from_string(
-                system_type_name, nullable=nullable
-            )
+            if system_type_name is None:
+                # No type name reported; the column stays in the schema
+                # as Unknown.
+                newtyp = dt.Unknown(nullable=nullable)
+            else:
+                newtyp = self.compiler.type_mapper.from_string(
+                    system_type_name, nullable=nullable
+                )
 
             if system_type_name == "float":
                 newcls = dt.Float64 if precision == 53 else dt.Float32

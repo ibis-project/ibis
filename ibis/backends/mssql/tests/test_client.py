@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from urllib.parse import urlencode
 
 import pytest
@@ -269,6 +270,43 @@ def test_dot_sql_with_unnamed_columns(con):
 
     df = expr.execute()
     assert len(df) == 1
+
+
+def test_get_schema_using_query_with_no_type_name(monkeypatch):
+    # CLR user-defined types can report no type name (#11837); the
+    # column should come back as Unknown, not crash schema parsing.
+    class Cursor:
+        def fetchall(self):
+            return [("x", True, None, None, None, None, None)]
+
+    @contextlib.contextmanager
+    def fake_raw_sql(_query):
+        yield Cursor()
+
+    backend = ibis.backends.mssql.Backend()
+    monkeypatch.setattr(backend, "_safe_raw_sql", fake_raw_sql)
+
+    schema = backend._get_schema_using_query("SELECT x FROM t")
+    assert schema == ibis.schema(dict(x=dt.Unknown()))
+
+
+def test_dot_sql_with_alias_type(con):
+    # Alias types report the underlying system type; this covers the
+    # schema query against a live server, not the NULL path above.
+    udt = gen_name("ibis_udt")
+    table = gen_name("ibis_udt_table")
+    with con.begin() as c:
+        c.execute(f"CREATE TYPE {udt} FROM VARCHAR(10)")
+        c.execute(f"CREATE TABLE [{table}] (x {udt})")
+
+    try:
+        assert con.sql(f"SELECT * FROM [{table}]").schema() == ibis.schema(
+            dict(x=dt.String(length=10))
+        )
+    finally:
+        with con.begin() as c:
+            c.execute(f"DROP TABLE [{table}]")
+            c.execute(f"DROP TYPE {udt}")
 
 
 def test_dot_sql_error_handling(con):
