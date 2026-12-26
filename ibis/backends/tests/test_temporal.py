@@ -329,7 +329,15 @@ def test_timestamp_extract_epoch_seconds(backend, alltypes, df):
     reason="UNIX_SECONDS does not support DATETIME arguments",
 )
 @pytest.mark.notimpl(
-    ["postgres", "materialize", "risingwave", "mysql", "singlestoredb", "trino"],
+    [
+        "postgres",
+        "materialize",
+        "risingwave",
+        "mysql",
+        "singlestoredb",
+        "trino",
+        "athena",
+    ],
     raises=AssertionError,
     reason="the compiled expression keeps the fractional seconds",
 )
