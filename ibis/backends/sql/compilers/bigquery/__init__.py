@@ -22,12 +22,15 @@ from ibis.backends.sql.datatypes import BigQueryType, BigQueryUDFType
 from ibis.backends.sql.rewrites import (
     FirstValue,
     LastValue,
+    Select,
     exclude_unsupported_window_frame_from_ops,
     exclude_unsupported_window_frame_from_rank,
     exclude_unsupported_window_frame_from_row_number,
     lower_sample,
+    partition_predicates,
     split_select_distinct_with_order_by,
 )
+from ibis.common.patterns import replace
 from ibis.common.temporal import DateUnit, IntervalUnit, TimestampUnit, TimeUnit
 
 if TYPE_CHECKING:
@@ -104,6 +107,57 @@ def _force_quote_table(table: sge.Table) -> sge.Table:
     return table
 
 
+@replace(Select)
+def _filter_windowed_collect(_):
+    # BigQuery disallows IGNORE NULLS inside an analytic ARRAY_AGG.
+    # Filtering the input rows would change the window frame, so filter
+    # the collected elements in a separate projection instead.
+    windows = {}
+    for window in _.find_below(ops.WindowFunction, filter=ops.Value):
+        func = window.func
+        if isinstance(func, ops.ArrayCollect) and not func.include_null:
+            if func.distinct or func.order_by:
+                raise com.UnsupportedOperationError(
+                    "BigQuery does not support distinct or ordered windowed collect"
+                )
+            arg = func.arg
+            if func.where is not None:
+                arg = func.where.to_expr().ifelse(arg.to_expr(), None).op()
+            windows[window] = window.copy(
+                func=func.copy(arg=arg, where=None, include_null=True)
+            )
+    if not windows:
+        return _
+
+    fields = dict(_.parent.fields)
+    names = {}
+    for i, (window, value) in enumerate(windows.items()):
+        name = f"ibis_window_{i}"
+        while name in fields:
+            name += "_"
+        fields[name] = value
+        names[window] = name
+
+    inner = Select(_.parent, selections=fields, predicates=_.predicates)
+    subs = {field: inner.fields[name] for name, field in _.parent.fields.items()}
+    for window, name in names.items():
+        array = inner.fields[name].to_expr()
+        subs[window] = array.filter(lambda x, i: x.notnull()).op()
+
+    predicates, qualified = partition_predicates(
+        q.replace(subs, filter=ops.Value) for q in _.qualified
+    )
+    return _.copy(
+        parent=inner,
+        selections={
+            k: v.replace(subs, filter=ops.Value) for k, v in _.selections.items()
+        },
+        predicates=predicates,
+        sort_keys=tuple(k.replace(subs, filter=ops.Value) for k in _.sort_keys),
+        qualified=qualified,
+    )
+
+
 class BigQueryCompiler(SQLGlotCompiler):
     dialect = BigQuery
     type_mapper = BigQueryType
@@ -117,7 +171,7 @@ class BigQueryCompiler(SQLGlotCompiler):
         exclude_unsupported_window_frame_from_rank,
         *SQLGlotCompiler.rewrites,
     )
-    post_rewrites = (split_select_distinct_with_order_by,)
+    post_rewrites = (_filter_windowed_collect, split_select_distinct_with_order_by)
 
     supports_qualify = True
 
@@ -780,11 +834,14 @@ class BigQueryCompiler(SQLGlotCompiler):
         )
 
     def visit_ArrayFilter(self, op, *, arg, body, param, index):
-        return self.f.array(
+        query = (
             sg.select(param)
             .from_(self._unnest(arg, as_=param, offset=index))
             .where(body)
         )
+        if index is not None:
+            query = query.order_by(index)
+        return self.f.array(query)
 
     def visit_ArrayMap(self, op, *, arg, body, param, index):
         return self.f.array(
