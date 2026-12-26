@@ -88,6 +88,14 @@ def test_distinct():
     assert "t.distinct()" in decompile(expr)
 
 
+def test_drop_lists_columns_in_table_order():
+    # The dropped columns are a frozenset, whose iteration order changes with
+    # PYTHONHASHSEED; the decompiled call uses the table's column order.
+    t = ibis.table(dict.fromkeys("abcdefghijklmnopqrst", "string"), name="t")
+    expr = t.drop("q", "c", "m", "g", "s")
+    assert "t.drop('c', 'g', 'm', 'q', 's')" in decompile(expr)
+
+
 @pytest.mark.parametrize(
     ("method", "override"),
     [
