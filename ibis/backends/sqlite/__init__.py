@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import functools
 import sqlite3
 from typing import TYPE_CHECKING, Any
@@ -52,6 +53,8 @@ def _init_sqlite3():
 
     # required to support pandas Timestamp's from user input
     sqlite3.register_adapter(pd.Timestamp, pd.Timestamp.isoformat)
+    # the default adapter for dates is deprecated as of Python 3.12
+    sqlite3.register_adapter(datetime.date, datetime.date.isoformat)
     return sqlite3
 
 
