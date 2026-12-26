@@ -385,9 +385,9 @@ class _ibis_var:
             self.sum_of_squares_of_differences += delta * (value - self.mean)
 
     def finalize(self):
-        count = self.count
-        if count:
-            return self.sum_of_squares_of_differences / (count - self.offset)
+        denominator = self.count - self.offset
+        if denominator > 0:
+            return self.sum_of_squares_of_differences / denominator
         return None
 
 
