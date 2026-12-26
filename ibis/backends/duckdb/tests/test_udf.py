@@ -178,3 +178,112 @@ def test_builtin_fixed_length_array_udf(array_cosine_t, column, expr_fn):
     expr = array_cosine_similarity(expr, expr)
     result = expr.execute()
     assert result.iat[0] == 1.0
+
+
+def test_shared_file_connection_python_udf(tmp_path):
+    @udf.scalar.python
+    def add_one(x: int) -> int:
+        return x + 1
+
+    db_path = tmp_path / "shared.duckdb"
+    expr = add_one(ibis.literal(1))
+
+    con1 = ibis.duckdb.connect(db_path)
+    con2 = ibis.duckdb.connect(db_path)
+    try:
+        assert con1.execute(expr) == 2
+        assert con2.execute(expr) == 2
+        assert con1.execute(expr) == 2
+    finally:
+        con1.disconnect()
+        con2.disconnect()
+
+
+def test_shared_file_connection_pyarrow_udf(tmp_path):
+    import pyarrow.compute as pc
+
+    @udf.scalar.pyarrow
+    def add_one_arrow(x: int) -> int:
+        return pc.add(x, 1)
+
+    db_path = tmp_path / "shared_arrow.duckdb"
+    expr = add_one_arrow(ibis.literal(1))
+
+    con1 = ibis.duckdb.connect(db_path)
+    con2 = ibis.duckdb.connect(db_path)
+    try:
+        assert con1.execute(expr) == 2
+        assert con2.execute(expr) == 2
+        assert con1.execute(expr) == 2
+    finally:
+        con1.disconnect()
+        con2.disconnect()
+
+
+def test_shared_file_connection_udf_after_close(tmp_path):
+    @udf.scalar.python
+    def inc(x: int) -> int:
+        return x + 1
+
+    db_path = tmp_path / "closed.duckdb"
+    expr = inc(ibis.literal(1))
+
+    con1 = ibis.duckdb.connect(db_path)
+    con2 = ibis.duckdb.connect(db_path)
+    con3 = ibis.duckdb.connect(db_path)
+    try:
+        assert con1.execute(expr) == 2
+        con1.disconnect()
+
+        # Closing con1 via disconnect() must not break con2
+        assert con2.execute(expr) == 2
+
+        # Even closing the underlying duckdb connection directly must not break con3
+        con2.con.close()
+        assert con3.execute(expr) == 2
+    finally:
+        con3.disconnect()
+
+
+def test_shared_file_connection_udf_redefinition(tmp_path):
+    @udf.scalar.python
+    def hot_reload_fn(x: int) -> int:
+        return x + 1
+
+    db_path = tmp_path / "hot_reload.duckdb"
+    con1 = ibis.duckdb.connect(db_path)
+    con2 = ibis.duckdb.connect(db_path)
+    try:
+        assert con1.execute(hot_reload_fn(ibis.literal(1))) == 2
+        assert con2.execute(hot_reload_fn(ibis.literal(1))) == 2
+
+        # Redefine with the same Python name and a different body
+        @udf.scalar.python
+        def hot_reload_fn(x: int) -> int:
+            return x + 10
+
+        assert con2.execute(hot_reload_fn(ibis.literal(1))) == 11
+        assert con1.execute(hot_reload_fn(ibis.literal(1))) == 11
+    finally:
+        con1.disconnect()
+        con2.disconnect()
+
+
+def test_udf_multiple_calls_memory_and_distinct_files(tmp_path):
+    @udf.scalar.python
+    def double(x: int) -> int:
+        return x * 2
+
+    expr = double(ibis.literal(3))
+
+    mem1 = ibis.duckdb.connect(":memory:")
+    mem2 = ibis.duckdb.connect(":memory:")
+    file1 = ibis.duckdb.connect(tmp_path / "db1.duckdb")
+    file2 = ibis.duckdb.connect(tmp_path / "db2.duckdb")
+    try:
+        for con in (mem1, mem2, file1, file2):
+            assert con.execute(expr) == 6
+            assert con.execute(expr) == 6
+    finally:
+        for con in (mem1, mem2, file1, file2):
+            con.disconnect()

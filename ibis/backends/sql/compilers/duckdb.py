@@ -19,6 +19,7 @@ from ibis.backends.sql.rewrites import (
     lower_sample,
     subtract_one_from_array_map_filter_index,
 )
+from ibis.expr.operations.udf import InputType
 from ibis.util import gen_name
 
 if TYPE_CHECKING:
@@ -40,7 +41,21 @@ _INTERVAL_SUFFIXES = {
 
 
 class DuckDBCompiler(SQLGlotCompiler):
-    __slots__ = ()
+    __slots__ = ("_udf_suffix",)
+
+    def __init__(self, udf_suffix: str | None = None) -> None:
+        super().__init__()
+        self._udf_suffix = udf_suffix
+
+    def __sql_name__(self, op: ops.ScalarUDF | ops.AggUDF) -> str:
+        if op.__input_type__ == InputType.BUILTIN or self._udf_suffix is None:
+            return super().__sql_name__(op)
+
+        funcname = f"{type(op).__name__}_{self._udf_suffix}"
+        namespace = op.__udf_namespace__
+        return sg.table(funcname, db=namespace.database, catalog=namespace.catalog).sql(
+            self.dialect
+        )
 
     dialect = DuckDB
     type_mapper = DuckDBType
