@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import hypothesis as h
 import hypothesis.strategies as st
 import pytest
@@ -282,3 +284,14 @@ def test_schema___arrow_c_schema__():
     schema = ibis.schema({"a": dt.int64, "b": dt.string, "c": dt.boolean})
     pa_schema = pa.schema(schema)
     assert pa_schema == schema.to_pyarrow()
+
+
+def test_table_to_frame_keeps_nulls_and_nans_apart():
+    pytest.importorskip("pandas")
+
+    table = pa.table({"f": [1.5, None, float("nan")]})
+    value, null, nan = ipa.PyArrowTableProxy(table).to_frame()["f"]
+
+    assert value == 1.5
+    assert null is None
+    assert math.isnan(nan)

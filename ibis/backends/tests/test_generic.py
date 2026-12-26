@@ -1334,6 +1334,23 @@ def test_memtable_construct_from_pyarrow(backend, con, monkeypatch):
     )
 
 
+def test_memtable_construct_from_pyarrow_with_numeric_nulls(con):
+    large = 2**60 + 1  # float64 rounds it to 2**60
+    t = ibis.memtable(pa.table({"i": [large, None, 3], "f": [1.5, None, 2.5]}))
+
+    assert con.execute(t.filter(t.i == large).count()) == 1
+    assert con.execute(t.filter(t.i.isnull()).count()) == 1
+    assert con.execute(t.filter(t.f.isnull()).count()) == 1
+    assert con.execute(t.f.sum()) == 4.0
+
+
+def test_memtable_construct_from_pyarrow_with_pandas_index(con):
+    df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    t = ibis.memtable(pa.Table.from_pandas(df.set_index("a")))
+
+    assert con.execute(t.filter(t.b == "z").a.sum()) == 3
+
+
 @pytest.mark.notimpl(
     ["flink"], raises=TypeError, reason="doesn't support pyarrow objects yet"
 )
