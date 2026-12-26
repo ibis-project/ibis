@@ -476,6 +476,17 @@ class Backend(
             self.settings["python_enable_replacements"] = False
 
         self._record_batch_readers_consumed = {}
+        self._udf_suffix = util.guid()
+        self.compiler = sc.duckdb.DuckDBCompiler(udf_suffix=self._udf_suffix)
+        self._registered_udfs: set[str] = set()
+
+    def disconnect(self) -> None:
+        for name in getattr(self, "_registered_udfs", ()):
+            with contextlib.suppress(duckdb.Error):
+                self.con.remove_function(name)
+        if hasattr(self, "_registered_udfs"):
+            self._registered_udfs.clear()
+        super().disconnect()
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1759,6 +1770,12 @@ class Backend(
 
         self.con.register(op.name, obj)
 
+    def _udf_name(self, udf_node: ops.ScalarUDF) -> str:
+        name = type(udf_node).__name__
+        if (suffix := getattr(self, "_udf_suffix", None)) is not None:
+            return f"{name}_{suffix}"
+        return name
+
     def _register_udfs(self, expr: ir.Expr) -> None:
         con = self.con
 
@@ -1766,12 +1783,13 @@ class Backend(
             register_func = getattr(
                 self, f"_register_{udf_node.__input_type__.name.lower()}_udf"
             )
-            with contextlib.suppress(duckdb.InvalidInputException):
-                con.remove_function(udf_node.__class__.__name__)
-
             registration_func = register_func(udf_node)
             if registration_func is not None:
+                udf_name = self._udf_name(udf_node)
+                with contextlib.suppress(duckdb.InvalidInputException):
+                    con.remove_function(udf_name)
                 registration_func(con)
+                self._registered_udfs.add(udf_name)
 
     def _register_udf(self, udf_node: ops.ScalarUDF):
         type_mapper = self.compiler.type_mapper
@@ -1779,10 +1797,11 @@ class Backend(
             type_mapper.to_string(param.annotation.pattern.dtype)
             for param in udf_node.__signature__.parameters.values()
         ]
+        name = self._udf_name(udf_node)
 
         def register_udf(con):
             return con.create_function(
-                name=type(udf_node).__name__,
+                name=name,
                 function=udf_node.__func__,
                 parameters=input_types,
                 return_type=type_mapper.to_string(udf_node.dtype),
