@@ -711,3 +711,10 @@ def test_unreasonably_long_name():
         match="BigQuery does not allow column names longer than 300 characters",
     ):
         ibis.to_sql(expr, dialect="bigquery")
+
+
+@pytest.mark.parametrize("keep", ["first", "last"])
+def test_distinct_on_with_array(snapshot, keep):
+    t = ibis.table({"id": "int64", "ids": "array<!int64>", "name": "string"}, name="t")
+    expr = t.distinct(on=["id"], keep=keep)
+    snapshot.assert_match(to_sql(expr), "out.sql")
