@@ -9,6 +9,7 @@ import pytest
 from pytest import param
 
 import ibis
+import ibis.common.exceptions as com
 import ibis.expr.operations as ops
 from ibis.conftest import not_windows
 
@@ -110,3 +111,12 @@ def test_create_table_from_in_memory_data(temp):
     con.create_table("foo", pd.DataFrame({"id": [1, 2, 3]}), temp=temp)
 
     assert con.list_tables() == ["foo"]
+
+
+def test_reconnect_from_connection():
+    con = ibis.sqlite.from_connection(sqlite3.connect(":memory:"))
+    try:
+        with pytest.raises(com.IbisError, match="unconfigured sqlite backend"):
+            con.reconnect()
+    finally:
+        con.disconnect()
