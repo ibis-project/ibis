@@ -338,8 +338,18 @@ class PyArrowData(DataMapper):
 
 
 class PyArrowTableProxy(TableProxy[V]):
-    def to_frame(self):
-        return self.obj.to_pandas()
+    def to_frame(self) -> pd.DataFrame:
+        # by default a null turns an integer column into float64, which rounds
+        # large integers, and pandas metadata can move a column to the index
+        df = self.obj.to_pandas(integer_object_nulls=True, ignore_metadata=True)
+
+        # there is no such option for floats, where a null becomes a NaN
+        for name, column in zip(self.obj.column_names, self.obj.columns):
+            if column.null_count and pa.types.is_floating(column.type):
+                valid = column.is_valid().to_pandas()
+                df[name] = df[name].astype(object).where(valid, None)
+
+        return df
 
     def to_pyarrow(self, schema: Schema) -> pa.Table:
         return self.obj
