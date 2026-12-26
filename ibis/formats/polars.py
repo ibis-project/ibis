@@ -173,7 +173,10 @@ class PolarsData(DataMapper):
 
 class PolarsDataFrameProxy(TableProxy[pl.DataFrame]):
     def to_frame(self) -> pd.DataFrame:
-        return self.obj.to_pandas()
+        from ibis.formats.pyarrow import PyArrowTableProxy
+
+        # `pl.DataFrame.to_pandas` turns dates into timestamps
+        return PyArrowTableProxy(self.obj.to_arrow()).to_frame()
 
     def to_pyarrow(self, schema: Schema) -> pa.Table:
         from ibis.formats.pyarrow import PyArrowData
