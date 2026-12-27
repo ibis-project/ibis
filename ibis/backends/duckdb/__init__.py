@@ -34,7 +34,6 @@ from ibis.backends import (
 from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
-from ibis.backends.sql.compilers.duckdb import GEOMETRY_OUTPUT
 from ibis.expr.operations.udf import InputType
 
 if TYPE_CHECKING:
@@ -478,14 +477,20 @@ class Backend(
 
         self._record_batch_readers_consumed = {}
 
-    @contextlib.contextmanager
-    def _geometry_as_text(self):
-        """Compile geometry columns to WKT rather than WKB, for text file formats."""
-        token = GEOMETRY_OUTPUT.set("st_astext")
-        try:
-            yield
-        finally:
-            GEOMETRY_OUTPUT.reset(token)
+    def _compile_with_geometry(
+        self,
+        expr: ir.Expr,
+        geometry_func: str | None,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        """Compile `expr`, applying `geometry_func` to its geometry columns."""
+        query = self.compiler.to_sqlglot(
+            expr, limit=limit, params=params, geometry_func=geometry_func
+        )
+        return self._to_sql_string(query, expr)
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1190,8 +1195,7 @@ class Backend(
         True
         """
         self._run_pre_execute_hooks(expr)
-        with self._geometry_as_text():
-            query = self.compile(expr, params=params)
+        query = self._compile_with_geometry(expr, "st_astext", params=params)
         kwargs["sheet"] = sheet
         kwargs["header"] = header
         args = ["FORMAT 'xlsx'"]
@@ -1603,8 +1607,7 @@ class Backend(
         `to_parquet` to keep them exactly.
         """
         self._run_pre_execute_hooks(expr)
-        with self._geometry_as_text():
-            query = self.compile(expr, params=params)
+        query = self._compile_with_geometry(expr, "st_astext", params=params)
         args = [
             "FORMAT 'csv'",
             f"HEADER {int(header)}",
@@ -1763,8 +1766,7 @@ class Backend(
         options = f"FORMAT JSON, ARRAY TRUE, {', '.join(opts)}"
 
         self._run_pre_execute_hooks(expr)
-        with self._geometry_as_text():
-            query = self.compile(expr)
+        query = self._compile_with_geometry(expr, "st_astext")
         self.raw_sql(f"COPY ({query}) TO '{path!s}' ({options})")
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:

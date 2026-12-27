@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextvars
 import math
 from functools import partial, reduce
 from typing import TYPE_CHECKING, Any
@@ -38,10 +37,6 @@ _INTERVAL_SUFFIXES = {
     "M": "months",
     "Y": "years",
 }
-
-
-# the DuckDB function that converts geometry columns in query results
-GEOMETRY_OUTPUT = contextvars.ContextVar("geometry_output", default="st_aswkb")
 
 
 class DuckDBCompiler(SQLGlotCompiler):
@@ -119,17 +114,22 @@ class DuckDBCompiler(SQLGlotCompiler):
         *,
         limit: str | None = None,
         params: Mapping[ir.Expr, Any] | None = None,
+        geometry_func: str | None = "st_aswkb",
     ):
+        """Compile `expr`, applying `geometry_func` to its geometry columns.
+
+        Pass `None` to leave geometry columns as `GEOMETRY`.
+        """
         sql = super().to_sqlglot(expr, limit=limit, params=params)
 
         table_expr = expr.as_table()
         geocols = table_expr.schema().geospatial
 
-        if not geocols:
+        if not geocols or geometry_func is None:
             return sql
 
         quoted = self.quoted
-        convert = self.f[GEOMETRY_OUTPUT.get()]
+        convert = self.f[geometry_func]
         return sg.select(
             sge.Star(
                 replace=[
