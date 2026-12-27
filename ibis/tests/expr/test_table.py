@@ -1945,19 +1945,50 @@ def test_memtable_from_mapping_of_pyarrow_selects_columns(kwargs):
     assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"b": [2]}
 
 
+# These are the results that we want. Remove the marker once they are true.
+through_pandas = pytest.mark.xfail(
+    reason="pandas turns NaN into null, and integers next to a null into floats",
+    raises=AssertionError,
+)
+
+
 @pytest.mark.parametrize(
     ("values", "dtype", "expected"),
     [
         param([1, 2], "int64", [1, 2], id="int"),
-        param([1, None], "float64", [1.0, None], id="int-null"),
+        param([1, None], "int64", [1, None], id="int-null", marks=through_pandas),
         # 2**60 + 1 isn't representable as a float64
         param([2**60 + 1, 1], "int64", [2**60 + 1, 1], id="big-int"),
-        param([2**60 + 1, None], "float64", [float(2**60), None], id="big-int-null"),
+        param(
+            [2**60 + 1, None],
+            "int64",
+            [2**60 + 1, None],
+            id="big-int-null",
+            marks=through_pandas,
+        ),
         param([1, 2.5], "float64", [1.0, 2.5], id="int-float"),
         param([1.5, None], "float64", [1.5, None], id="float-null"),
-        param([1.5, float("nan")], "float64", [1.5, None], id="float-nan"),
-        param([1.5, float("nan"), None], "float64", [1.5, None, None], id="nan-null"),
-        param([float("nan")], "float64", [None], id="all-nan"),
+        param(
+            [1.5, float("nan")],
+            "float64",
+            [1.5, float("nan")],
+            id="float-nan",
+            marks=through_pandas,
+        ),
+        param(
+            [1.5, float("nan"), None],
+            "float64",
+            [1.5, float("nan"), None],
+            id="nan-null",
+            marks=through_pandas,
+        ),
+        param(
+            [float("nan")],
+            "float64",
+            [float("nan")],
+            id="all-nan",
+            marks=through_pandas,
+        ),
         param([float("inf")], "float64", [float("inf")], id="inf"),
         param([True, False], "boolean", [True, False], id="bool"),
         param([True, None], "boolean", [True, None], id="bool-null"),
@@ -1993,16 +2024,30 @@ def test_memtable_from_mapping_of_lists(values, dtype, expected):
 
     t = ibis.memtable({"x": values})
     assert t.schema() == ibis.schema({"x": dtype})
-    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == {"x": expected}
+    result = t.op().data.to_pyarrow(t.schema()).to_pydict()
+    # NaN isn't equal to itself, so compare the representation
+    assert repr(result) == repr({"x": expected})
 
 
 @pytest.mark.parametrize(
     ("values", "dtype", "expected"),
     [
         param([1, 2], "int8", [1, 2], id="int"),
-        param([2**60 + 1, None], "int64", [2**60, None], id="big-int-null"),
+        param(
+            [2**60 + 1, None],
+            "int64",
+            [2**60 + 1, None],
+            id="big-int-null",
+            marks=through_pandas,
+        ),
         param([1, None], "float64", [1.0, None], id="int-to-float"),
-        param([1.5, float("nan"), None], "float64", [1.5, None, None], id="nan-null"),
+        param(
+            [1.5, float("nan"), None],
+            "float64",
+            [1.5, float("nan"), None],
+            id="nan-null",
+            marks=through_pandas,
+        ),
         param([None, None], "string", [None, None], id="all-null"),
         param([], "int64", [], id="empty"),
     ],
@@ -2017,7 +2062,7 @@ def test_memtable_from_mapping_of_lists_with_schema(values, dtype, expected):
 
     result = t.op().data.to_pyarrow(schema)
     assert result.schema == schema.to_pyarrow()
-    assert result.to_pydict() == {"x": expected}
+    assert repr(result.to_pydict()) == repr({"x": expected})
 
 
 def test_memtable_from_mapping_of_lists_with_schema_lossy():
@@ -2033,12 +2078,26 @@ def test_memtable_from_mapping_of_lists_with_schema_lossy():
     ("data", "columns", "expected"),
     [
         param({"a": [1, 2], "b": 3}, None, {"a": [1, 2], "b": [3, 3]}, id="scalar"),
-        param({"a": (1, None)}, None, {"a": [1.0, None]}, id="tuple"),
+        param(
+            {"a": (1, None)}, None, {"a": [1, None]}, id="tuple", marks=through_pandas
+        ),
         param({"a": range(2)}, None, {"a": [0, 1]}, id="range"),
         param({0: [1], 1: [2]}, None, {"col0": [1], "col1": [2]}, id="int-names"),
         param({"a": [1], "b": [2]}, ["b"], {"b": [2]}, id="columns"),
-        param([{"a": 1}, {"b": 2}], None, {"a": [1, None], "b": [None, 2]}, id="rows"),
-        param([(1.5,), (float("nan"),)], ["a"], {"a": [1.5, None]}, id="tuples"),
+        param(
+            [{"a": 1}, {"b": 2}],
+            None,
+            {"a": [1, None], "b": [None, 2]},
+            id="rows",
+            marks=through_pandas,
+        ),
+        param(
+            [(1.5,), (float("nan"),)],
+            ["a"],
+            {"a": [1.5, float("nan")]},
+            id="tuples",
+            marks=through_pandas,
+        ),
     ],
 )
 def test_memtable_from_python_data(data, columns, expected):
@@ -2046,7 +2105,8 @@ def test_memtable_from_python_data(data, columns, expected):
     pytest.importorskip("pyarrow")
 
     t = ibis.memtable(data, columns=columns)
-    assert t.op().data.to_pyarrow(t.schema()).to_pydict() == expected
+    result = t.op().data.to_pyarrow(t.schema()).to_pydict()
+    assert repr(result) == repr(expected)
 
 
 def test_memtable_from_mapping_of_lists_with_different_lengths():
