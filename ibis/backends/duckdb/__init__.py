@@ -67,21 +67,34 @@ _UDF_INPUT_TYPE_MAPPING = {
 }
 
 
-def _keeps_duckdb_type(typ: Any) -> bool:
-    """Whether record batches are returned with DuckDB's type for a column.
+def _keeps_duckdb_type(typ: Any, target: pa.DataType) -> bool:
+    """Whether record batches keep DuckDB's type `typ` instead of using `target`.
 
-    That is the case for columns holding a decimal, a 128 bit integer such as an
-    integer sum, an interval or a union: pyarrow can't cast all of them to the
-    type ibis expects.
+    That is only where casting to `target` isn't certain to work: for intervals
+    and unions, which pyarrow can't cast, and for decimals with more decimal
+    places than ibis expects, as it does for some decimal products.
     """
-    if typ.id in ("decimal", "hugeint", "uhugeint", "interval", "union"):
+    import pyarrow as pa
+
+    if typ.id in ("interval", "union"):
         return True
-    if typ.id in ("array", "list", "map", "struct"):
-        # the children of an array include its size
-        return any(
-            _keeps_duckdb_type(child)
-            for _, child in typ.children
-            if hasattr(child, "id")
+    if typ.id == "decimal":
+        return (
+            pa.types.is_decimal(target) and dict(typ.children)["scale"] > target.scale
+        )
+    if typ.id in ("list", "array"):
+        return (
+            pa.types.is_list(target) or pa.types.is_large_list(target)
+        ) and _keeps_duckdb_type(typ.children[0][1], target.value_type)
+    if typ.id == "struct":
+        return pa.types.is_struct(target) and any(
+            _keeps_duckdb_type(child, field.type)
+            for (_, child), field in zip(typ.children, target)
+        )
+    if typ.id == "map" and pa.types.is_map(target):
+        (_, key), (_, value) = typ.children
+        return _keeps_duckdb_type(key, target.key_type) or _keeps_duckdb_type(
+            value, target.item_type
         )
     return False
 
@@ -1408,10 +1421,10 @@ class Backend(
         For analytics use cases this is usually nothing to fret about. In some cases you
         may need to explicit release the cursor.
 
-        Each batch is cast to the schema of `expr`, as `to_pyarrow` does, except
-        for columns that DuckDB returns as decimals, 128 bit integers (such as
-        integer sums), intervals or unions. Those keep DuckDB's type, and
-        `reader.schema` reports the types of the batches.
+        Batches have the types that `to_pyarrow` returns, except for columns
+        holding an interval, a union, or a decimal with more decimal places than
+        the type of `expr`, as for some decimal products. Those keep DuckDB's
+        type. `reader.schema` reports the types of the batches.
 
         Before DuckDB 2.0, running another query on the connection cuts off a
         partly read result, so reading on raises an error. Queries run directly
@@ -1447,8 +1460,8 @@ class Backend(
         )
 
         def cast_batches():
-            # DuckDB's Arrow types don't always match the ibis schema, e.g. a
-            # string length is a BIGINT. `from_batches` doesn't check the batches
+            # DuckDB's Arrow types don't always match the ibis schema, e.g. an
+            # integer sum is a HUGEINT. `from_batches` doesn't check the batches
             # it is given, and consumers of the Arrow C stream interface read
             # them according to the reader's schema.
             for batch in batches:
@@ -1479,7 +1492,7 @@ class Backend(
         self._run_pre_execute_hooks(expr)
         sql = self.compile(expr, limit=limit, params=params)
         relation = self.con.sql(sql)
-        kept_types = self._kept_arrow_types(relation.types)
+        kept_types = self._kept_arrow_types(relation.types, expr.schema().to_pyarrow())
 
         if vparse(self.version) >= vparse("2"):
             # an open result blocks other queries from DuckDB 2.0, so only run
@@ -1499,17 +1512,19 @@ class Backend(
 
         return kept_types, self._read_batches(open_reader)
 
-    def _kept_arrow_types(self, types: list) -> list[pa.DataType | None]:
+    def _kept_arrow_types(
+        self, types: list, targets: pa.Schema
+    ) -> list[pa.DataType | None]:
         """Return the Arrow type of each of `types` that is to be kept, else None.
 
-        The types come from casting NULL to them on another cursor, which leaves
-        alone whatever is still being read from this connection.
+        The Arrow types come from casting NULL to DuckDB's on another cursor,
+        which leaves alone whatever is still being read from this connection.
         """
         kept = [None] * len(types)
         casts = ", ".join(
             f"CAST(NULL AS {typ}) AS c{i}"
-            for i, typ in enumerate(types)
-            if _keeps_duckdb_type(typ)
+            for i, (typ, target) in enumerate(zip(types, targets))
+            if _keeps_duckdb_type(typ, target.type)
         )
         if casts:
             cursor = self.con.cursor()

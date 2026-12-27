@@ -74,15 +74,6 @@ def assert_batches_match_table(con, expr):
         param(lambda t: t.select(r=ibis.cases((t.k > 1, 1), else_=2)), id="cases"),
         # a decimal to ibis, but a double to DuckDB
         param(lambda t: t.group_by("k").agg(r=t.dec.mean()).order_by("k"), id="mean"),
-    ],
-)
-def test_batches_match_table(con, t, build):
-    assert_batches_match_table(con, build(t))
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
         # integer and boolean sums are HUGEINT in DuckDB
         param(lambda t: t.group_by("k").agg(r=t.k.sum()).order_by("k"), id="sum"),
         param(lambda t: t.select(r=t.k.cumsum(order_by=t.k)), id="cumsum"),
@@ -105,15 +96,32 @@ def test_batches_match_table(con, t, build):
             id="struct-of-sum",
         ),
         param(lambda t: t.k.sum(), id="scalar"),
+        # decimals that DuckDB gives another precision or scale
         param(lambda t: t.select(r=ibis.literal(Decimal("1.1"))), id="decimal-literal"),
-        # DuckDB reads this as a decimal
         param(lambda t: t.select(r=ibis.literal(1.5)), id="float-literal"),
         param(lambda t: t.select(r=t.dec + t.dec), id="decimal-add"),
+        param(lambda t: t.select(r=t.dec * t.k), id="decimal-times-int"),
+    ],
+)
+def test_batches_match_table(con, t, build):
+    assert_batches_match_table(con, build(t))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        # ibis infers two decimal places for these, where DuckDB has four
         param(lambda t: t.select(r=t.dec * t.dec), id="decimal-multiply"),
+        param(lambda t: t.agg(r=(t.dec * t.dec).sum()), id="sum-of-products"),
+        param(lambda t: t.agg(r=(t.dec * t.dec).collect()), id="array-of-products"),
+        param(
+            lambda t: t.select(r=ibis.struct({"x": t.dec * t.dec})),
+            id="struct-of-product",
+        ),
         param(lambda t: t.select(r=t.ts - t.ts), id="interval"),
     ],
 )
-def test_decimals_and_intervals_keep_duckdb_types(con, t, build):
+def test_products_and_intervals_keep_duckdb_types(con, t, build):
     expr = build(t)
 
     with con.to_pyarrow_batches(expr) as reader:
@@ -195,23 +203,9 @@ def test_every_batch_is_cast(con):
     assert pa.Table.from_batches(batches).equals(con.to_pyarrow(expr))
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        param(
-            "SELECT 5::UHUGEINT AS r",
-            id="uhugeint",
-            marks=pytest.mark.skipif(
-                vparse(duckdb.__version__) < vparse("1.1"),
-                reason="DuckDB can't convert UHUGEINT to Arrow",
-            ),
-        ),
-        param("SELECT [{'a b': 1::HUGEINT, 's': 'x'}] AS r", id="list-of-struct"),
-        param("SELECT map(['a'], [1.5]) AS r", id="map"),
-        param("SELECT union_value(k := 1) AS r", id="union"),
-    ],
-)
-def test_other_types_keep_duckdb_types(con, query):
+def test_union_keeps_duckdb_type(con):
+    # pyarrow can't cast unions, so `to_pyarrow` fails on them
+    query = "SELECT union_value(k := 1) AS r"
     native = con.con.sql(query).to_arrow_table()
 
     with con.to_pyarrow_batches(con.sql(query)) as reader:
@@ -221,6 +215,15 @@ def test_other_types_keep_duckdb_types(con, query):
     assert schema.types == native.schema.types
     for batch in batches:
         assert batch.schema.equals(schema)
+
+
+def test_integer_sum_too_big_for_int64_raises(con):
+    expr = ibis.memtable({"x": [2**62, 2**62]}).x.sum().as_table()
+
+    with pytest.raises(pa.ArrowInvalid):
+        con.to_pyarrow(expr)
+    with pytest.raises(pa.ArrowInvalid):
+        list(con.to_pyarrow_batches(expr))
 
 
 @pytest.mark.parametrize(
