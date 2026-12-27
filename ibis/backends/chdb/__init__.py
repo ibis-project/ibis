@@ -98,6 +98,26 @@ def _needs_relabel(typ: pa.DataType, dtype: dt.DataType) -> bool:
     return False
 
 
+def _unconverted(typ: pa.DataType, dtype: dt.DataType) -> bool:
+    """Whether a nested value needs a conversion that only whole columns get."""
+    if pa.types.is_union(typ):
+        return any(_unconverted(field.type, dtype) for field in typ)
+    if dtype.is_struct() and pa.types.is_struct(typ):
+        return any(_unconverted(f.type, child) for f, child in zip(typ, dtype.types))
+    if dtype.is_array() and pa.types.is_list(typ):
+        return _unconverted(typ.value_type, dtype.value_type)
+    if dtype.is_map() and pa.types.is_map(typ):
+        return _unconverted(typ.key_type, dtype.key_type) or _unconverted(
+            typ.item_type, dtype.value_type
+        )
+    return (
+        dtype.is_timestamp() and dtype.scale is None and pa.types.is_integer(typ)
+    ) or (
+        dtype.is_inet()
+        and (pa.types.is_integer(typ) or pa.types.is_fixed_size_binary(typ))
+    )
+
+
 def _combined(col):
     return col.combine_chunks() if isinstance(col, pa.ChunkedArray) else col
 
@@ -183,6 +203,14 @@ class ChdbArrowConverter(PyArrowData):
             unit = "s" if value.scale is None else pa_type.value_type.unit
             inner = pa.timestamp(unit, tz=value.timezone)
             return column.cast(pa.list_(pa.int64())).cast(pa.list_(inner)).cast(pa_type)
+
+        # a cast would read the seconds as microseconds and the address as a number
+        if _unconverted(column.type, dtype):
+            raise com.UnsupportedOperationError(
+                f"chDB can't return {dtype}: nested IP addresses and timestamps "
+                "without a scale aren't supported yet. Cast the timestamps to a "
+                "type with a scale, like timestamp(6), and the addresses to string"
+            )
 
         # nullable values come back as a dense union; resolve to plain values.
         if pa.types.is_union(column.type):

@@ -10,6 +10,7 @@ import pyarrow as pa
 import pytest
 
 import ibis
+import ibis.common.exceptions as com
 
 
 @pytest.mark.parametrize(
@@ -86,6 +87,38 @@ def test_zip_keeps_values(mem):
     t = ibis.memtable({"x": [[1, 2]], "y": [["a", "b"]]})
     result = mem.to_pyarrow(t.x.zip(t.y)).to_pylist()
     assert result == [[{"f1": 1, "f2": "a"}, {"f1": 2, "f2": "b"}]]
+
+
+TS = ibis.literal(datetime.datetime(2026, 7, 22, 1, 2, 3))
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        ibis.struct({"ts": TS}),
+        ibis.map(ibis.array(["k"]), ibis.array([TS])),
+        ibis.struct({"a": ibis.literal(True).ifelse(ibis.array([TS]), ibis.null())}),
+    ],
+    ids=["struct", "map", "nullable"],
+)
+def test_nested_timestamp_without_scale_raises(mem, expr):
+    # chDB returns these as seconds, which only whole columns are converted from
+    with pytest.raises(com.UnsupportedOperationError, match="without a scale"):
+        mem.to_pyarrow(expr)
+
+
+def test_nested_datetime_column(mem):
+    # typed timestamp(0), so the seconds are read as seconds
+    expr = mem.sql("SELECT tuple(toDateTime('2026-07-22 01:02:03')) AS s")
+    result = mem.to_pyarrow(expr).column("s").to_pylist()
+    assert result == [{"f0": datetime.datetime(2026, 7, 22, 1, 2, 3)}]
+
+
+@pytest.mark.parametrize("column", ["v4", "v6"])
+def test_nested_inet_raises(mem, column):
+    t = mem.sql("SELECT toIPv4('127.0.0.1') AS v4, toIPv6('::1') AS v6")
+    with pytest.raises(com.UnsupportedOperationError, match="IP addresses"):
+        mem.to_pyarrow(t[column].collect())
 
 
 def test_null_struct_row_preserved(mem):
