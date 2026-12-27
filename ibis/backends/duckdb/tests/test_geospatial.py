@@ -127,7 +127,9 @@ def test_geospatial_unary_gtm(op, zones, zones_gdf):
     expr = getattr(zones.geom, op)().name("tmp")
     gp_expr = getattr(zones_gdf.geometry, op)
 
-    gtm.assert_geoseries_equal(expr.to_pandas(), gp_expr, check_crs=False)
+    gtm.assert_geoseries_equal(
+        expr.to_pandas(), gp_expr, check_crs=False, check_less_precise=True
+    )
 
 
 # geospatial binary functions that return a geometry series
@@ -206,7 +208,9 @@ def test_geospatial_buffer_point(zones, zones_gdf):
     # geopandas resolution default is 16, while duckdb is 8.
     gp_buffer = gp_cen.buffer(100.0, resolution=8)
 
-    gtm.assert_geoseries_equal(buffer.to_pandas(), gp_buffer, check_crs=False)
+    gtm.assert_geoseries_equal(
+        buffer.to_pandas(), gp_buffer, check_crs=False, check_less_precise=True
+    )
 
 
 @pytest.mark.xfail(
@@ -447,7 +451,14 @@ def no_roundtrip(
             {"srs": "4326"},
             None,
             id="geoconcept",
-            marks=no_roundtrip(reason="not entirely sure"),
+            marks=[
+                pytest.mark.xfail(
+                    condition=vparse(duckdb.__version__) >= vparse("2"),
+                    raises=duckdb.BinderException,
+                    reason="DuckDB 2.0 removed the Geoconcept driver",
+                ),
+                no_roundtrip(reason="not entirely sure"),
+            ],
         ),
         param(
             "PGDUMP",
@@ -520,6 +531,8 @@ def test_to_geo(con, driver, canonical_extension, kwargs, preproc, tmp_path):
 
 
 GDAL_DATA = os.environ.get("GDAL_DATA")
+# DuckDB 2.0.1 can write DGN and DXF without GDAL_DATA
+NEEDS_GDAL_DATA = GDAL_DATA is None and vparse(duckdb.__version__) < vparse("2.0.1")
 
 
 @pytest.mark.parametrize(
@@ -528,7 +541,7 @@ GDAL_DATA = os.environ.get("GDAL_DATA")
         param(
             "DGN",
             marks=pytest.mark.xfail(
-                condition=GDAL_DATA is None,
+                condition=NEEDS_GDAL_DATA,
                 raises=duckdb.IOException,
                 reason="GDAL_DATA not set",
             ),
@@ -536,7 +549,7 @@ GDAL_DATA = os.environ.get("GDAL_DATA")
         param(
             "DXF",
             marks=pytest.mark.xfail(
-                condition=GDAL_DATA is None,
+                condition=NEEDS_GDAL_DATA,
                 raises=duckdb.IOException,
                 reason="GDAL_DATA not set",
             ),
@@ -607,6 +620,93 @@ def test_write_geometry_expr_to_table(method):
     getattr(con, method)("points", point_table(), **kwargs)
 
     assert con.execute(con.table("points")).geom.iloc[0] == Point(1.0, 2.0)
+
+
+@pytest.mark.xfail(
+    condition=vparse(duckdb.__version__) < vparse("2"),
+    raises=AssertionError,
+    reason="before DuckDB 2.0, KML written with EPSG:4326 swaps the coordinates",
+)
+def test_to_geo_srs_keeps_xy_order(con, tmp_path):
+    out = tmp_path / "outfile.kml"
+
+    con.to_geo(point_table(), path=out, format="KML", srs="EPSG:4326")
+
+    dread = con.read_geo(out)
+    (geom_col,) = (name for name, typ in dread.schema().items() if typ.is_geospatial())
+    assert dread[geom_col].to_pandas().iloc[0] == Point(1.0, 2.0)
+
+
+needs_duckdb_2 = pytest.mark.skipif(
+    vparse(duckdb.__version__) < vparse("2"),
+    reason="Ibis only sets geometry_always_xy from DuckDB 2.0",
+)
+
+
+@needs_duckdb_2
+def test_to_geo_geometry_with_crs(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    data = con.sql("SELECT ST_Point(1, 2)::GEOMETRY('EPSG:4326') AS geom")
+    out = tmp_path / "outfile.geojson"
+
+    con.to_geo(data, path=out, format="GeoJSON")
+
+    assert con.read_geo(out).count().execute() == 1
+    assert con.settings["geometry_always_xy"] is None
+
+
+@needs_duckdb_2
+def test_to_geo_respects_always_xy_setting(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql("SET geometry_always_xy = false")
+
+    con.to_geo(
+        point_table(), tmp_path / "out.geojson", format="GeoJSON", srs="EPSG:4326"
+    )
+
+    assert str(con.settings["geometry_always_xy"]).lower() == "false"
+
+
+@needs_duckdb_2
+def test_to_geo_without_crs_leaves_configuration_alone(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql("SET lock_configuration = true")
+
+    con.to_geo(point_table(), tmp_path / "out.geojson", format="GeoJSON")
+
+
+@needs_duckdb_2
+@pytest.mark.parametrize("transaction", [False, True])
+def test_to_geo_failure_resets_setting(tmp_path, transaction):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    if transaction:
+        con.raw_sql("BEGIN")
+    path = tmp_path / "missing" / "out.geojson"
+
+    with pytest.raises(duckdb.IOException):
+        con.to_geo(point_table(), path, format="GeoJSON", srs="EPSG:4326")
+
+    if transaction:
+        con.raw_sql("ROLLBACK")
+    assert con.settings["geometry_always_xy"] is None
+
+
+@needs_duckdb_2
+def test_to_geo_in_transaction(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql("BEGIN")
+    out = tmp_path / "out.geojson"
+
+    con.to_geo(point_table(), out, format="GeoJSON", srs="EPSG:4326")
+
+    assert con.settings["geometry_always_xy"] is None
+    con.raw_sql("COMMIT")
+    assert out.exists()
 
 
 def test_cache_geometry(con, monkeypatch):

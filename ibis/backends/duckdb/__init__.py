@@ -405,7 +405,8 @@ class Backend(
     def _convert_kwargs(kwargs: MutableMapping) -> None:
         read_only = str(kwargs.pop("read_only", "False")).capitalize()
         try:
-            kwargs["read_only"] = ast.literal_eval(read_only)
+            # bool: DuckDB 2.0 rejects the 1 that `?read_only=1` evaluates to
+            kwargs["read_only"] = bool(ast.literal_eval(read_only))
         except ValueError as e:
             raise ValueError(
                 f"invalid value passed to ast.literal_eval: {read_only!r}"
@@ -1664,6 +1665,13 @@ class Backend(
         kwargs
             Additional keyword arguments passed to the DuckDB `COPY` command.
 
+        Notes
+        -----
+        DuckDB 2.0 needs to be told the axis order when writing geometries that
+        have a CRS. Ibis enables `geometry_always_xy` for such a write, unless
+        you have already set it, so coordinates are written as (x, y). Before
+        2.0, some formats (for example KML) swap them for EPSG:4326.
+
         Examples
         --------
         >>> import os
@@ -1721,8 +1729,40 @@ class Backend(
 
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
 
-        with self._safe_raw_sql(copy_cmd):
+        axis_order = contextlib.nullcontext()
+        if vparse(self.version) >= vparse("2"):
+            self._load_extensions(["spatial"])
+            if "srs" in map(str.lower, kwargs) or self._has_crs(query):
+                axis_order = self._geometry_always_xy()
+
+        with axis_order, self._safe_raw_sql(copy_cmd):
             pass
+
+    def _has_crs(self, query: str) -> bool:
+        """Whether `query` returns a geometry column that has a CRS."""
+        return any(str(t).startswith("GEOMETRY(") for t in self.con.sql(query).types)
+
+    @contextlib.contextmanager
+    def _geometry_always_xy(self):
+        """Enable `geometry_always_xy` for a write, unless already set."""
+        if self.settings["geometry_always_xy"] is not None:
+            yield
+            return
+
+        # A failed write aborts an open transaction, after which this connection
+        # can't reset the setting. Another cursor can, if the setting is global.
+        txid = "SELECT txid_current()"
+        if self.con.execute(txid).fetchall() == self.con.execute(txid).fetchall():
+            connection, scope = contextlib.closing(self.con.cursor()), "GLOBAL"
+        else:
+            connection, scope = contextlib.nullcontext(self.con), "SESSION"
+
+        with connection as con:
+            con.execute(f"SET {scope} geometry_always_xy = true").fetchall()
+            try:
+                yield
+            finally:
+                con.execute(f"RESET {scope} geometry_always_xy").fetchall()
 
     @util.experimental
     def to_json(
