@@ -345,7 +345,7 @@ class PyArrowTableProxy(TableProxy[V]):
 
         # there is no such option for floats, where a null becomes a NaN
         for name, column in zip(self.obj.column_names, self.obj.columns):
-            if column.null_count and pa.types.is_floating(column.type):
+            if pa.types.is_floating(column.type) and column.null_count:
                 valid = column.is_valid().to_pandas()
                 df[name] = df[name].astype(object).where(valid, None)
 

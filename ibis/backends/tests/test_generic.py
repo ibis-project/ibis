@@ -1344,10 +1344,32 @@ def test_memtable_construct_from_pyarrow_with_numeric_nulls(con):
     assert con.execute(t.f.sum()) == 4.0
 
 
+@pytest.mark.notimpl(
+    ["mssql", "druid", "exasol", "flink"],
+    raises=com.OperationNotDefinedError,
+    reason="no isnan operation",
+)
+@pytest.mark.notyet(
+    ["mysql", "singlestoredb"],
+    raises=(MySQLProgrammingError, NotImplementedError),
+    reason="no NaN values",
+)
+@pytest.mark.never(["sqlite"], raises=AssertionError, reason="stores NaN as NULL")
+def test_memtable_construct_from_pyarrow_keeps_nulls_and_nans_apart(con):
+    t = ibis.memtable(pa.table({"f": [1.5, None, float("nan")]}))
+
+    assert con.execute(t.filter(t.f == 1.5).count()) == 1
+    assert con.execute(t.filter(t.f.isnull()).count()) == 1
+    assert con.execute(t.filter(t.f.isnan()).count()) == 1
+
+
 def test_memtable_construct_from_pyarrow_with_pandas_index(con):
     df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     t = ibis.memtable(pa.Table.from_pandas(df.set_index("a")))
 
+    # the index is a normal column of the pyarrow table
+    assert t.schema() == ibis.schema({"b": "string", "a": "int64"})
+    assert list(con.execute(t).columns) == ["b", "a"]
     assert con.execute(t.filter(t.b == "z").a.sum()) == 3
 
 
