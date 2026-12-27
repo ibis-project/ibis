@@ -1,19 +1,25 @@
-"""Check that `to_pyarrow_batches` returns the same data as `to_pyarrow`."""
+"""Check the types and data returned by `to_pyarrow_batches`."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
 
+import duckdb
 import pytest
+from packaging.version import parse as vparse
 from pytest import param
 
 import ibis
+import ibis.common.exceptions as exc
 import ibis.expr.datatypes as dt
 
 pa = pytest.importorskip("pyarrow")
 pd = pytest.importorskip("pandas")
 tm = pytest.importorskip("pandas.testing")
+
+# from 2.0, DuckDB itself raises when a query is run while a result is open
+DUCKDB_2 = vparse(duckdb.__version__) >= vparse("2")
 
 
 @pytest.fixture
@@ -60,6 +66,23 @@ def assert_batches_match_table(con, expr):
 @pytest.mark.parametrize(
     "build",
     [
+        param(lambda t: t.select(r=t.s.length()), id="string-length"),
+        param(lambda t: t.select(r=t.day.year()), id="year"),
+        param(lambda t: t.select(r=t.ts.epoch_seconds()), id="epoch-seconds"),
+        param(lambda t: t.select(r=ibis.literal(7)), id="int-literal"),
+        param(lambda t: t.select(r=ibis.null()), id="null-literal"),
+        param(lambda t: t.select(r=ibis.cases((t.k > 1, 1), else_=2)), id="cases"),
+        # a decimal to ibis, but a double to DuckDB
+        param(lambda t: t.group_by("k").agg(r=t.dec.mean()).order_by("k"), id="mean"),
+    ],
+)
+def test_batches_match_table(con, t, build):
+    assert_batches_match_table(con, build(t))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
         # integer and boolean sums are HUGEINT in DuckDB
         param(lambda t: t.group_by("k").agg(r=t.k.sum()).order_by("k"), id="sum"),
         param(lambda t: t.select(r=t.k.cumsum(order_by=t.k)), id="cumsum"),
@@ -81,37 +104,35 @@ def assert_batches_match_table(con, expr):
             ),
             id="struct-of-sum",
         ),
-        param(lambda t: t.select(r=t.s.length()), id="string-length"),
-        param(lambda t: t.select(r=t.day.year()), id="year"),
-        param(lambda t: t.select(r=t.ts.epoch_seconds()), id="epoch-seconds"),
-        param(lambda t: t.select(r=ibis.literal(7)), id="int-literal"),
-        param(lambda t: t.select(r=ibis.literal(1.5)), id="float-literal"),
-        param(lambda t: t.select(r=ibis.literal(Decimal("1.1"))), id="decimal-literal"),
-        param(lambda t: t.select(r=ibis.null()), id="null-literal"),
-        param(lambda t: t.select(r=ibis.cases((t.k > 1, 1), else_=2)), id="cases"),
-        param(lambda t: t.group_by("k").agg(r=t.dec.mean()).order_by("k"), id="mean"),
-        param(lambda t: t.select(r=t.dec + t.dec), id="decimal-add"),
         param(lambda t: t.k.sum(), id="scalar"),
-        param(
-            lambda t: t.select(r=t.dec * t.dec),
-            id="decimal-multiply",
-            marks=pytest.mark.xfail(
-                raises=pa.ArrowInvalid,
-                reason="ibis infers too small a scale, so `to_pyarrow` also fails",
-            ),
-        ),
-        param(
-            lambda t: t.select(r=t.ts - t.ts),
-            id="interval",
-            marks=pytest.mark.xfail(
-                raises=pa.ArrowNotImplementedError,
-                reason="pyarrow can't cast intervals, so `to_pyarrow` also fails",
-            ),
-        ),
+        param(lambda t: t.select(r=ibis.literal(Decimal("1.1"))), id="decimal-literal"),
+        # DuckDB reads this as a decimal
+        param(lambda t: t.select(r=ibis.literal(1.5)), id="float-literal"),
+        param(lambda t: t.select(r=t.dec + t.dec), id="decimal-add"),
+        param(lambda t: t.select(r=t.dec * t.dec), id="decimal-multiply"),
+        param(lambda t: t.select(r=t.ts - t.ts), id="interval"),
     ],
 )
-def test_batches_match_table(con, t, build):
-    assert_batches_match_table(con, build(t))
+def test_decimals_and_intervals_keep_duckdb_types(con, t, build):
+    expr = build(t)
+
+    with con.to_pyarrow_batches(expr) as reader:
+        schema = reader.schema
+        batches = list(reader)
+
+    con._run_pre_execute_hooks(expr)
+    native = con.con.sql(con.compile(expr.as_table())).to_arrow_table()
+
+    assert schema.names == native.schema.names
+    assert schema.types == native.schema.types
+    for batch in batches:
+        assert batch.schema.equals(schema)
+    assert pa.Table.from_batches(batches, schema=schema).equals(native.cast(schema))
+    # pandas can hold these values even where pyarrow can't cast them
+    tm.assert_frame_equal(
+        pd.concat(con.to_pandas_batches(expr.as_table()), ignore_index=True),
+        con.execute(expr.as_table()),
+    )
 
 
 @pytest.mark.parametrize(
@@ -174,28 +195,92 @@ def test_every_batch_is_cast(con):
     assert pa.Table.from_batches(batches).equals(con.to_pyarrow(expr))
 
 
-def test_arrow_c_stream_values(con, t):
+@pytest.mark.parametrize(
+    "query",
+    [
+        param(
+            "SELECT 5::UHUGEINT AS r",
+            id="uhugeint",
+            marks=pytest.mark.skipif(
+                vparse(duckdb.__version__) < vparse("1.1"),
+                reason="DuckDB can't convert UHUGEINT to Arrow",
+            ),
+        ),
+        param("SELECT [{'a b': 1::HUGEINT, 's': 'x'}] AS r", id="list-of-struct"),
+        param("SELECT map(['a'], [1.5]) AS r", id="map"),
+        param("SELECT union_value(k := 1) AS r", id="union"),
+    ],
+)
+def test_other_types_keep_duckdb_types(con, query):
+    native = con.con.sql(query).to_arrow_table()
+
+    with con.to_pyarrow_batches(con.sql(query)) as reader:
+        schema = reader.schema
+        batches = list(reader)
+
+    assert schema.types == native.schema.types
+    for batch in batches:
+        assert batch.schema.equals(schema)
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        # reading int64 buffers as int32 used to give [1, 0, 2]
+        param(lambda t: t.s.length(), [1, 2, 3], id="string-length"),
+        # reading decimal128 buffers as int64 used to do the same
+        param(lambda t: t.k.cumsum(order_by=t.k), [1, 3, 6], id="sum"),
+    ],
+)
+def test_arrow_c_stream_values(con, t, build, expected):
     pytest.importorskip("pyarrow", minversion="15.0.0")
-    expr = t.select(n=t.s.length())
+    expr = t.select(n=build(t))
 
     with con.to_pyarrow_batches(expr) as reader:
         result = pa.RecordBatchReader.from_stream(reader).read_all()
 
-    # reading int64 buffers as int32 used to give [1, 0, 2]
-    assert result["n"].to_pylist() == [1, 2, 3]
+    assert result["n"].to_pylist() == expected
+
+
+@pytest.fixture
+def big(con):
+    return con.create_table("big", ibis.memtable({"x": range(10_000)}))
 
 
 @pytest.mark.parametrize(
-    "build",
+    "query",
     [
-        param(lambda t: t.select(r=t.dec * t.dec), id="decimal-multiply"),
-        param(lambda t: t.select(r=t.ts - t.ts), id="interval"),
+        param(lambda con, t: con.execute(t.count()), id="execute"),
+        param(lambda con, _: con.list_tables(), id="list-tables"),
+        param(lambda con, _: con.raw_sql("SELECT 1").fetchall(), id="raw-sql"),
+        param(lambda con, t: next(con.to_pyarrow_batches(t)), id="other-batches"),
     ],
 )
-def test_to_pandas_batches_without_arrow_cast(con, t, build):
-    # pandas can hold these values even though pyarrow can't cast them
-    expr = build(t)
+@pytest.mark.parametrize("batches_read", [0, 1])
+def test_query_while_reading(con, big, query, batches_read):
+    reader = con.to_pyarrow_batches(big, chunk_size=1000)
+    for _ in range(batches_read):
+        reader.read_next_batch()
 
-    result = pd.concat(con.to_pandas_batches(expr))
+    # nothing blocks the query before the first read from 2.0, or the reader after
+    if DUCKDB_2 and batches_read:
+        with pytest.raises(duckdb.ResourceInUseException):
+            query(con, big)
+        assert sum(map(len, reader)) == 9_000
+    elif DUCKDB_2:
+        query(con, big)
+        assert sum(map(len, reader)) == 10_000
+    else:
+        query(con, big)
+        with pytest.raises(exc.IbisError, match="another query has run"):
+            list(reader)
 
-    tm.assert_frame_equal(result, con.execute(expr))
+
+@pytest.mark.skipif(DUCKDB_2, reason="DuckDB raises when the query is run")
+def test_query_while_reading_the_only_batch(con, big):
+    rows = 0
+    for batch in con.to_pyarrow_batches(big):
+        con.execute(big.count())
+        rows += len(batch)
+
+    assert rows == 10_000

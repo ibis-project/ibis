@@ -37,7 +37,14 @@ from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
 from ibis.expr.operations.udf import InputType
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, MutableMapping, Sequence
+    from collections.abc import (
+        Callable,
+        Iterable,
+        Iterator,
+        Mapping,
+        MutableMapping,
+        Sequence,
+    )
 
     import pandas as pd
     import polars as pl
@@ -58,6 +65,25 @@ _UDF_INPUT_TYPE_MAPPING = {
     InputType.PYARROW: _duckdb_func.ARROW,
     InputType.PYTHON: _duckdb_func.NATIVE,
 }
+
+
+def _keeps_duckdb_type(typ: Any) -> bool:
+    """Whether record batches are returned with DuckDB's type for a column.
+
+    That is the case for columns holding a decimal, a 128 bit integer such as an
+    integer sum, an interval or a union: pyarrow can't cast all of them to the
+    type ibis expects.
+    """
+    if typ.id in ("decimal", "hugeint", "uhugeint", "interval", "union"):
+        return True
+    if typ.id in ("array", "list", "map", "struct"):
+        # the children of an array include its size
+        return any(
+            _keeps_duckdb_type(child)
+            for _, child in typ.children
+            if hasattr(child, "id")
+        )
+    return False
 
 
 class _Settings:
@@ -93,6 +119,9 @@ class Backend(
     compiler = sc.duckdb.compiler
     supports_temporary_tables = True
 
+    # counts what has been run on the connection, see `_read_batches`
+    _queries_run = 0
+
     @property
     def dialect(self) -> sg.Dialect:
         """Return the SQL dialect used by the backend."""
@@ -105,6 +134,7 @@ class Backend(
 
     @property
     def settings(self) -> _Settings:
+        self._queries_run += 1
         return _Settings(self.con)
 
     @property
@@ -123,6 +153,7 @@ class Backend(
     def raw_sql(self, query: str | sg.Expression, **kwargs: Any) -> Any:
         with contextlib.suppress(AttributeError):
             query = query.sql(dialect=self.name)
+        self._queries_run += 1
         return self.con.execute(query, **kwargs)
 
     def create_table(
@@ -333,11 +364,9 @@ class Backend(
         ).sql(self.dialect)
 
         try:
-            relation = self.con.sql(query)
+            pa_table = self._fetch_table(query)
         except duckdb.CatalogException:
             raise exc.TableNotFound(table_name)
-        else:
-            pa_table = relation.to_arrow_table()
 
         names = pa_table["column_name"].to_pylist()
         types = pa_table["column_type"].to_pylist()
@@ -351,6 +380,10 @@ class Backend(
             }
         )
 
+    def _fetch_table(self, sql: str) -> pa.Table:
+        self._queries_run += 1
+        return self.con.sql(sql).to_arrow_table()
+
     @contextlib.contextmanager
     def _safe_raw_sql(self, *args, **kwargs):
         yield self.raw_sql(*args, **kwargs)
@@ -360,7 +393,7 @@ class Backend(
         query = sg.select(sge.Distinct(expressions=[sg.column(col)])).from_(
             sg.table("schemata", db="information_schema")
         )
-        pa_table = self.con.sql(query.sql(self.dialect)).to_arrow_table()
+        pa_table = self._fetch_table(query.sql(self.dialect))
         return self._filter_with_like(pa_table[col].to_pylist(), like)
 
     def list_databases(
@@ -374,7 +407,7 @@ class Backend(
         if catalog is not None:
             query = query.where(sg.column("catalog_name").eq(sge.convert(catalog)))
 
-        pa_table = self.con.sql(query.sql(self.dialect)).to_arrow_table()
+        pa_table = self._fetch_table(query.sql(self.dialect))
         return self._filter_with_like(pa_table[col].to_pylist(), like=like)
 
     @staticmethod
@@ -906,7 +939,7 @@ class Backend(
             )
             .sql(self.dialect)
         )
-        out = self.con.sql(sql).to_arrow_table()
+        out = self._fetch_table(sql)
         return self._filter_with_like(out[col].to_pylist(), like)
 
     def read_postgres(
@@ -1183,7 +1216,7 @@ class Backend(
         args.extend(f"{k.upper()} {v!r}" for k, v in kwargs.items())
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
         self.load_extension("excel")
-        self.con.execute(copy_cmd).fetchall()
+        self.raw_sql(copy_cmd).fetchall()
 
     def attach(
         self, path: str | Path, name: str | None = None, read_only: bool = False
@@ -1209,7 +1242,7 @@ class Backend(
         if read_only:
             code += " (READ_ONLY)"
 
-        self.con.execute(code).fetchall()
+        self.raw_sql(code).fetchall()
 
     def detach(self, name: str) -> None:
         """Detach a database from the current DuckDB session.
@@ -1221,7 +1254,7 @@ class Backend(
 
         """
         name = sg.to_identifier(name).sql(self.name)
-        self.con.execute(f"DETACH {name}").fetchall()
+        self.raw_sql(f"DETACH {name}").fetchall()
 
     def attach_sqlite(
         self, path: str | Path, overwrite: bool = False, all_varchar: bool = False
@@ -1310,6 +1343,9 @@ class Backend(
         self.con.register_filesystem(filesystem)
 
     def _run_pre_execute_hooks(self, expr: ir.Expr) -> None:
+        # registering UDFs and memtables, and the query that follows
+        self._queries_run += 1
+
         # Warn for any tables depending on RecordBatchReaders that have already
         # started being consumed.
         for t in expr.op().find(ops.PhysicalTable):
@@ -1372,7 +1408,14 @@ class Backend(
         For analytics use cases this is usually nothing to fret about. In some cases you
         may need to explicit release the cursor.
 
-        Each batch is cast to the schema of `expr`, as `to_pyarrow` does.
+        Each batch is cast to the schema of `expr`, as `to_pyarrow` does, except
+        for columns that DuckDB returns as decimals, 128 bit integers (such as
+        integer sums), intervals or unions. Those keep DuckDB's type, and
+        `reader.schema` reports the types of the batches.
+
+        Before DuckDB 2.0, running another query on the connection cuts off a
+        partly read result, so reading on raises an error. Queries run directly
+        on `con.con` are not noticed.
 
         Parameters
         ----------
@@ -1391,66 +1434,35 @@ class Backend(
         from ibis.backends.duckdb.converter import DuckDBPyArrowData
 
         table_expr = expr.as_table()
-        batches = self._to_duckdb_batches(
+        kept_types, batches = self._to_duckdb_batches(
             table_expr, params=params, limit=limit, chunk_size=chunk_size
         )
 
+        ibis_schema = table_expr.schema()
+        schema = pa.schema(
+            [
+                field if kept is None else field.with_type(kept)
+                for field, kept in zip(ibis_schema.to_pyarrow(), kept_types)
+            ]
+        )
+
         def cast_batches():
-            # DuckDB's Arrow types don't always match the ibis schema, e.g. an
-            # integer sum is a HUGEINT. `from_batches` doesn't check the batches
+            # DuckDB's Arrow types don't always match the ibis schema, e.g. a
+            # string length is a BIGINT. `from_batches` doesn't check the batches
             # it is given, and consumers of the Arrow C stream interface read
             # them according to the reader's schema.
             for batch in batches:
-                table = table_expr.__pyarrow_result__(
-                    pa.Table.from_batches([batch]), data_mapper=DuckDBPyArrowData
-                )
-                yield from table.to_batches()
+                arrays = [
+                    column
+                    if kept is not None
+                    else DuckDBPyArrowData.convert_column(column, dtype)
+                    for column, dtype, kept in zip(
+                        batch.columns, ibis_schema.types, kept_types
+                    )
+                ]
+                yield pa.RecordBatch.from_arrays(arrays, schema=schema)
 
-        return pa.ipc.RecordBatchReader.from_batches(
-            table_expr.schema().to_pyarrow(), cast_batches()
-        )
-
-    def to_pandas_batches(
-        self,
-        expr: ir.Expr,
-        /,
-        *,
-        params: Mapping[ir.Scalar, Any] | None = None,
-        limit: int | str | None = None,
-        chunk_size: int = 1_000_000,
-        **_: Any,
-    ) -> Iterator[pd.DataFrame | pd.Series | Any]:
-        """Execute an Ibis expression and return an iterator of pandas `DataFrame`s.
-
-        Parameters
-        ----------
-        expr
-            Ibis expression to execute.
-        params
-            Mapping of scalar parameter expressions to value.
-        limit
-            An integer to effect a specific row limit. A value of `None` means
-            no limit. The default is in `ibis/config.py`.
-        chunk_size
-            The number of rows to fetch per batch
-
-        Returns
-        -------
-        Iterator[pd.DataFrame]
-            An iterator of pandas `DataFrame`s.
-        """
-        from ibis.formats.pandas import PandasData
-
-        table_expr = expr.as_table()
-        schema = table_expr.schema()
-        # convert DuckDB's batches, not those of `to_pyarrow_batches`: pandas can
-        # hold some values, such as intervals, that pyarrow can't cast
-        yield from (
-            expr.__pandas_result__(PandasData.convert_table(batch.to_pandas(), schema))
-            for batch in self._to_duckdb_batches(
-                table_expr, params=params, limit=limit, chunk_size=chunk_size
-            )
-        )
+        return pa.ipc.RecordBatchReader.from_batches(schema, cast_batches())
 
     def _to_duckdb_batches(
         self,
@@ -1459,25 +1471,87 @@ class Backend(
         params: Mapping[ir.Scalar, Any] | None,
         limit: int | str | None,
         chunk_size: int,
-    ) -> Iterator[pa.RecordBatch]:
-        """Execute `expr` and return record batches in DuckDB's own Arrow types."""
+    ) -> tuple[list[pa.DataType | None], Iterator[pa.RecordBatch]]:
+        """Execute `expr` and return its record batches in DuckDB's Arrow types.
+
+        Also return, for each column, the type the batches keep, if any.
+        """
         self._run_pre_execute_hooks(expr)
         sql = self.compile(expr, limit=limit, params=params)
+        relation = self.con.sql(sql)
+        kept_types = self._kept_arrow_types(relation.types)
 
-        if vparse(self.version) >= vparse("1.5"):
-            # DuckDB 1.5 deprecated `fetch_record_batch` and 2.0 removed it
-            result = self.con.sql(sql)
+        if vparse(self.version) >= vparse("2"):
+            # an open result blocks other queries from DuckDB 2.0, so only run
+            # this one at the first read
+            def batches():
+                yield from relation.to_arrow_reader(chunk_size)
 
-            def batch_producer(rel):
-                yield from rel.to_arrow_reader(chunk_size)
+            return kept_types, batches()
 
-        else:
-            result = self.raw_sql(sql)
+        result = self.raw_sql(sql)
 
-            def batch_producer(cur):
-                yield from cur.fetch_record_batch(rows_per_batch=chunk_size)
+        def open_reader():
+            if vparse(self.version) >= vparse("1.5"):
+                # DuckDB 1.5 deprecated `fetch_record_batch`
+                return result.to_arrow_reader(chunk_size)
+            return result.fetch_record_batch(chunk_size)
 
-        return batch_producer(result)
+        return kept_types, self._read_batches(open_reader)
+
+    def _kept_arrow_types(self, types: list) -> list[pa.DataType | None]:
+        """Return the Arrow type of each of `types` that is to be kept, else None.
+
+        The types come from casting NULL to them on another cursor, which leaves
+        alone whatever is still being read from this connection.
+        """
+        kept = [None] * len(types)
+        casts = ", ".join(
+            f"CAST(NULL AS {typ}) AS c{i}"
+            for i, typ in enumerate(types)
+            if _keeps_duckdb_type(typ)
+        )
+        if casts:
+            cursor = self.con.cursor()
+            try:
+                table = cursor.sql(f"SELECT {casts}").to_arrow_table()
+            finally:
+                cursor.close()
+            for field in table.schema:
+                kept[int(field.name[1:])] = field.type
+        return kept
+
+    def _read_batches(
+        self, open_reader: Callable[[], pa.RecordBatchReader]
+    ) -> Iterator[pa.RecordBatch]:
+        """Yield the batches of a result, raising if a later query cut it off.
+
+        Before DuckDB 2.0, running a query on a connection ends a result that is
+        still being read, and the rest of it goes missing without an error.
+        """
+        queries_run = self._queries_run
+
+        def check() -> None:
+            if self._queries_run != queries_run:
+                raise exc.IbisError(
+                    "Cannot finish reading this result: another query has run on "
+                    "the connection, which before DuckDB 2.0 discards the rows "
+                    "not yet read. Read all batches first, or use `Table.cache()`."
+                )
+
+        def batches():
+            check()
+            reader = open_reader()
+            batch = next(reader, None)
+            while batch is not None:
+                # read ahead, so that queries run while the caller holds the last
+                # batch can't be mistaken for ones that cut the result off
+                check()
+                following = next(reader, None)
+                yield batch
+                batch = following
+
+        return batches()
 
     def to_pyarrow(
         self,
@@ -1809,7 +1883,7 @@ class Backend(
         self.raw_sql(f"COPY ({self.compile(expr)}) TO '{path!s}' ({options})")
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:
-        rows = self.con.sql(f"DESCRIBE {query}").to_arrow_table().to_pydict()
+        rows = self._fetch_table(f"DESCRIBE {query}").to_pydict()
         type_mapper = self.compiler.type_mapper
         return sch.Schema(
             {
