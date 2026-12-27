@@ -63,6 +63,21 @@ def test_parser(typ, expected):
     assert ty == expected
 
 
+@pytest.mark.parametrize(
+    ("typ", "srid"),
+    [
+        ("GEOMETRY('EPSG:4326')", 4326),
+        ("GEOGRAPHY('EPSG:4326')", 4326),
+        ("GEOMETRY('OGC:CRS84')", None),
+        ("GEOMETRY('EPSG:4326+5773')", None),
+    ],
+)
+def test_parse_geometry_crs(typ, srid):
+    ty = DuckDBType.from_string(typ)
+    assert ty.is_geospatial()
+    assert ty.srid == srid
+
+
 @pytest.mark.parametrize("uint_type", ["uint8", "uint16", "uint32", "uint64"])
 def test_cast_uints(uint_type, snapshot):
     t = ibis.table(dict(a="int8"), name="t")

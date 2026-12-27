@@ -125,6 +125,27 @@ class Backend(
             query = query.sql(dialect=self.name)
         return self.con.execute(query, **kwargs)
 
+    @property
+    def _write_geometry_func(self) -> str | None:
+        """Conversion for geometry columns that DuckDB itself stores or writes out.
+
+        From 1.5, DuckDB no longer treats WKB as `GEOMETRY` there: file writers
+        store plain bytes, and on 1.5 inserting into a `GEOMETRY` column fails.
+        """
+        return None if vparse(self.version) >= vparse("1.5") else "st_aswkb"
+
+    def _compile_for_write(
+        self,
+        expr: ir.Expr,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        return self._compile_with_geometry(
+            expr, self._write_geometry_func, limit=limit, params=params
+        )
+
     def create_table(
         self,
         name: str,
@@ -200,7 +221,9 @@ class Backend(
 
             self._run_pre_execute_hooks(table)
 
-            query = self.compiler.to_sqlglot(table)
+            query = self.compiler.to_sqlglot(
+                table, geometry_func=self._write_geometry_func
+            )
         else:
             query = None
 
@@ -476,6 +499,21 @@ class Backend(
             self.settings["python_enable_replacements"] = False
 
         self._record_batch_readers_consumed = {}
+
+    def _compile_with_geometry(
+        self,
+        expr: ir.Expr,
+        geometry_func: str | None,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        """Compile `expr`, applying `geometry_func` to its geometry columns."""
+        query = self.compiler.to_sqlglot(
+            expr, limit=limit, params=params, geometry_func=geometry_func
+        )
+        return self._to_sql_string(query, expr)
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1390,8 +1428,8 @@ class Backend(
         table = expr.as_table()
         sql = self.compile(table, limit=limit, params=params)
 
-        if vparse(self.version) >= vparse("2"):
-            # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
+        if vparse(self.version) >= vparse("1.5"):
+            # DuckDB 1.5 deprecated `fetch_record_batch` and 2.0 removed it
             result = self.con.sql(sql)
 
             def batch_producer(rel):
@@ -1546,7 +1584,7 @@ class Backend(
         >>> con.to_parquet(penguins, tempfile.mkdtemp(), partition_by=("year", "island"))
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        query = self._compile_for_write(expr, params=params)
         args = ["FORMAT 'parquet'", *(f"{k.upper()} {v!r}" for k, v in kwargs.items())]
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
         with self._safe_raw_sql(copy_cmd):
@@ -1633,32 +1671,22 @@ class Backend(
         >>> ibis.options.interactive = True
         >>> from ibis import _
 
-        Load some geospatial data
+        Load some geospatial data, where the `geom` column holds the geometries
 
         >>> con = ibis.duckdb.connect()
         >>> zones = ibis.examples.zones.fetch(backend=con)
-        >>> zones[["zone", "geom"]].head()
-        ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-        ┃ zone                                  ┃ geom                                 ┃
-        ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-        │ string                                │ geospatial:geometry                  │
-        ├───────────────────────────────────────┼──────────────────────────────────────┤
-        │                                       │ <POLYGON ((933100.918 192536.086,    │
-        │ Newark Airport                        │ 933091.011 192572.175, 933088.585    │
-        │                                       │ 192604.9...>                         │
-        │                                       │ <MULTIPOLYGON (((1033269.244         │
-        │ Jamaica Bay                           │ 172126.008, 1033439.643 170883.946,  │
-        │                                       │ 1033473.265...>                      │
-        │                                       │ <POLYGON ((1026308.77 256767.698,    │
-        │ Allerton/Pelham Gardens               │ 1026495.593 256638.616, 1026567.23   │
-        │                                       │ 256589....>                          │
-        │                                       │ <POLYGON ((992073.467 203714.076,    │
-        │ Alphabet City                         │ 992068.667 203711.502, 992061.716    │
-        │                                       │ 203711.7...>                         │
-        │                                       │ <POLYGON ((935843.31 144283.336,     │
-        │ Arden Heights                         │ 936046.565 144173.418, 936387.922    │
-        │                                       │ 143967.75...>                        │
-        └───────────────────────────────────────┴──────────────────────────────────────┘
+        >>> zones[["zone", "borough", "LocationID"]].head()
+        ┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┓
+        ┃ zone                    ┃ borough       ┃ LocationID ┃
+        ┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━┩
+        │ string                  │ string        │ int32      │
+        ├─────────────────────────┼───────────────┼────────────┤
+        │ Newark Airport          │ EWR           │          1 │
+        │ Jamaica Bay             │ Queens        │          2 │
+        │ Allerton/Pelham Gardens │ Bronx         │          3 │
+        │ Alphabet City           │ Manhattan     │          4 │
+        │ Arden Heights           │ Staten Island │          5 │
+        └─────────────────────────┴───────────────┴────────────┘
 
         Write to a GeoJSON file
 
@@ -1679,7 +1707,7 @@ class Backend(
         ...     )
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params, limit=limit)
+        query = self._compile_for_write(expr, params=params, limit=limit)
 
         args = ["FORMAT GDAL", f"DRIVER '{format}'"]
 

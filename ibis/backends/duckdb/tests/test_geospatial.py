@@ -19,6 +19,14 @@ shapely = pytest.importorskip("shapely")
 
 Point = shapely.Point
 
+DUCKDB_GE_15 = vparse(duckdb.__version__) >= vparse("1.5")
+# skip rather than xfail: some of these writes can crash the process
+skip_duckdb_15 = pytest.mark.skipif(
+    DUCKDB_GE_15 and vparse(duckdb.__version__) < vparse("2"),
+    reason="DuckDB 1.5 fails or crashes writing this format "
+    "(https://github.com/duckdb/duckdb-spatial/issues/818)",
+)
+
 
 def test_geospatial_point(zones, zones_gdf):
     coord = zones.x_cent.point(zones.y_cent).name("coord")
@@ -200,8 +208,10 @@ def test_geospatial_buffer_point(zones, zones_gdf):
     gtm.assert_geoseries_equal(buffer.to_pandas(), gp_buffer, check_crs=False)
 
 
-@pytest.mark.xfail_version(
-    duckdb=["shapely>=2.1.0"], raises=AssertionError, reason="numerics are different"
+@pytest.mark.xfail(
+    condition=DUCKDB_GE_15 != (vparse(shapely.__version__) >= vparse("2.1.0")),
+    raises=AssertionError,
+    reason="results depend on whether DuckDB and shapely bundle the same GEOS",
 )
 def test_geospatial_buffer(zones, zones_gdf):
     buffer = zones.geom.buffer(100.0)
@@ -463,7 +473,10 @@ def no_roundtrip(
             None,
             {},
             None,
-            marks=no_roundtrip(reason="duckdb wkb doesn't preserve the geometry type"),
+            marks=[
+                skip_duckdb_15,
+                no_roundtrip(reason="duckdb wkb doesn't preserve the geometry type"),
+            ],
             id="selafin",
         ),
         param("JML", None, {}, None, id="jml"),
@@ -476,7 +489,7 @@ def no_roundtrip(
             marks=no_roundtrip(reason="can't read the written file"),
             id="mvt",
         ),
-        param("MapML", None, {}, None, id="mapml"),
+        param("MapML", None, {}, None, marks=skip_duckdb_15, id="mapml"),
         param(
             "PMTiles",
             None,
@@ -527,7 +540,7 @@ GDAL_DATA = os.environ.get("GDAL_DATA")
                 reason="GDAL_DATA not set",
             ),
         ),
-        "GEORSS",
+        param("GEORSS", marks=skip_duckdb_15),
     ],
 )
 def test_to_geo_geom_only(con, driver, tmp_path):
@@ -542,6 +555,54 @@ def test_to_geo_geom_only(con, driver, tmp_path):
     dread = con.read_geo(out)
 
     assert dread.count().execute() == 2
+
+
+def point_table():
+    t = ibis.memtable({"id": [1], "x": [1.0], "y": [2.0]})
+    return t.select("id", geom=t.x.point(t.y))
+
+
+def test_to_parquet_keeps_geometry_type(tmp_path):
+    con = ibis.duckdb.connect()
+    path = tmp_path / "out.parquet"
+
+    con.to_parquet(point_table(), path)
+
+    assert con.read_parquet(path).geom.type().is_geospatial()
+
+
+def test_to_geo_keeps_geometry(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    path = tmp_path / "out.geojson"
+
+    con.to_geo(point_table(), path, format="GeoJSON")
+
+    assert con.read_geo(path).to_pandas().geom.iloc[0] == Point(1.0, 2.0)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "insert",
+        param(
+            "upsert",
+            marks=pytest.mark.skipif(
+                vparse(duckdb.__version__) < vparse("1.4"),
+                reason="MERGE INTO was added in DuckDB 1.4",
+            ),
+        ),
+    ],
+)
+def test_write_geometry_expr_to_table(method):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql("CREATE TABLE points (id BIGINT, geom GEOMETRY)")
+    kwargs = {"on": "id"} if method == "upsert" else {}
+
+    getattr(con, method)("points", point_table(), **kwargs)
+
+    assert con.execute(con.table("points")).geom.iloc[0] == Point(1.0, 2.0)
 
 
 def test_cache_geometry(con, monkeypatch):
