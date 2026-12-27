@@ -274,14 +274,19 @@ def aggregation(op, **kw):
     lf = translate(op.parent, **kw)
 
     if op.groups:
-        # project first to handle computed group by columns
-        func = (
-            lf.with_columns(
-                [translate(arg, **kw).alias(name) for name, arg in op.groups.items()]
-            )
-            .group_by(list(op.groups.keys()))
-            .agg
-        )
+        columns = []
+        keys = []
+        for name, arg in op.groups.items():
+            # Project computed keys without overwriting inputs used by metrics.
+            key = name
+            if name in op.parent.schema and not (
+                isinstance(arg, ops.Field) and arg.name == name
+            ):
+                key = gen_name("group_key")
+            columns.append(translate(arg, **kw).alias(key))
+            keys.append(pl.col(key).alias(name))
+
+        func = lf.with_columns(columns).group_by(keys).agg
     else:
         func = lf.select
 

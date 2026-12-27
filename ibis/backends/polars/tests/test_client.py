@@ -30,6 +30,26 @@ def test_cannot_run_sql_after_drop(con):
         con.sql(sql)
 
 
+def test_group_key_shadows_input_column(con):
+    t = ibis.memtable({"amount": [11, 12, 24, 26]})
+    expr = (
+        t.group_by(amount=t.amount // 10)
+        .aggregate(total=t.amount.sum())
+        .order_by("amount")
+    )
+
+    result = con.to_polars(expr)
+    expected = pl.DataFrame({"amount": [1, 2], "total": [23, 50]})
+    pl.testing.assert_frame_equal(result, expected)
+
+
+def test_scalar_group_key_on_empty_table(con):
+    t = ibis.memtable({"amount": []}, schema={"amount": "int64"})
+    expr = t.group_by(amount=ibis.literal(1)).aggregate(total=t.amount.sum())
+
+    assert con.to_polars(expr).is_empty()
+
+
 def test_array_flatten(con):
     data = {"id": range(3), "happy": [[["abc"]], [["bcd"]], [["def"]]]}
     t = ibis.memtable(data)
