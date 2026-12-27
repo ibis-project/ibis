@@ -554,11 +554,13 @@ def _memtable_from_pyarrow_table(
     schema: IntoSchema | None = None,
     columns: Iterable[str] | None = None,
 ):
-    from ibis.formats.pyarrow import PyArrowTableProxy
+    from ibis.formats.pyarrow import PyArrowData, PyArrowTableProxy
 
     if columns is not None:
         assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
         schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
+    elif schema is not None:
+        data = PyArrowData.convert_table(data, schema)
     return ops.InMemoryTable(
         name=util.gen_name("pyarrow_memtable"),
         schema=sch.infer(data) if schema is None else schema,
