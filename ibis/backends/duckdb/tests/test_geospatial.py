@@ -10,6 +10,7 @@ from packaging.version import parse as vparse
 from pytest import param
 
 import ibis
+import ibis.expr.datatypes as dt
 from ibis.conftest import LINUX, MACOS, SANDBOXED, WINDOWS
 
 duckdb = pytest.importorskip("duckdb")
@@ -615,3 +616,60 @@ def test_cache_geometry(con, monkeypatch):
     data = data.select(geom=data.x.point(data.y)).cache()
     result = data.execute()
     assert result.at[0, "geom"] == shapely.Point(1, 2)
+
+
+@pytest.fixture
+def crs_con():
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    return con
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+@pytest.mark.parametrize("copy", ["create_table", "cache"])
+def test_copies_keep_srid(crs_con, copy):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('EPSG:4326') AS g")
+
+    result = t.cache() if copy == "cache" else crs_con.create_table("copy", t)
+
+    assert result.schema()["g"].srid == 4326
+    assert len(t.union(result).execute()) == 2
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+@pytest.mark.parametrize(
+    ("dtype", "column_type"),
+    [
+        (dt.GeoSpatial(geotype="geometry", srid=4326), "GEOMETRY('EPSG:4326')"),
+        (dt.Point(geotype="geometry", srid=4326), "GEOMETRY('EPSG:4326')"),
+        (dt.GeoSpatial(geotype="geometry"), "GEOMETRY"),
+        # not a code DuckDB knows
+        (dt.GeoSpatial(geotype="geometry", srid=999999), "GEOMETRY"),
+    ],
+)
+def test_create_table_column_crs(dtype, column_type):
+    con = ibis.duckdb.connect()
+
+    con.create_table("t", schema={"g": dtype})
+
+    assert str(con.con.sql("SELECT g FROM t").types[0]) == column_type
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+def test_create_table_keeps_crs_without_srid(crs_con):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('OGC:CRS84') AS g")
+
+    result = crs_con.create_table("copy", t)
+
+    assert result.schema() == t.schema()
+    column_type = crs_con.con.sql("SELECT g FROM copy").types[0]
+    assert str(column_type) == "GEOMETRY('OGC:CRS84')"
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+def test_cache_matches_schema_of_geometry_operation(crs_con):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('EPSG:4326') AS g")
+    # ibis gives the result of an operation no SRID
+    expr = t.select(g=t.g.buffer(1))
+
+    assert expr.cache().schema() == expr.schema()

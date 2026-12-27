@@ -244,11 +244,12 @@ class Backend(
         else:
             temp_name = name
 
+        column_defs = schema.to_sqlglot_column_defs(dialect)
+        if vparse(self.version) >= vparse("1.5"):
+            self._set_column_crs(column_defs, schema, query)
+
         initial_table = sg.table(temp_name, catalog=catalog, db=database, quoted=quoted)
-        target = sge.Schema(
-            this=initial_table,
-            expressions=schema.to_sqlglot_column_defs(dialect),
-        )
+        target = sge.Schema(this=initial_table, expressions=column_defs)
 
         create_stmt = sge.Create(
             kind="TABLE",
@@ -514,6 +515,49 @@ class Backend(
             expr, limit=limit, params=params, geometry_func=geometry_func
         )
         return self._to_sql_string(query, expr)
+
+    def _set_column_crs(
+        self,
+        column_defs: list[sge.ColumnDef],
+        schema: sch.Schema,
+        query: sge.Expression | None,
+    ) -> None:
+        """Give the geometry columns of a new table their coordinate system.
+
+        From DuckDB 1.5 it is part of the column type. It comes from the SRID of
+        the ibis type, or else from `query`, if it is one that ibis has no SRID
+        for, such as `OGC:CRS84`.
+        """
+        if not schema.geospatial:
+            return
+
+        query_types = {}
+        if query is not None:
+            relation = self.con.sql(query.sql(self.dialect))
+            query_types = dict(zip(relation.columns, map(str, relation.types)))
+
+        from_string = self.compiler.type_mapper.from_string
+        for column_def, (name, dtype) in zip(column_defs, schema.items()):
+            if not dtype.is_geospatial():
+                continue
+
+            if dtype.srid is not None:
+                column_type = f"GEOMETRY('EPSG:{dtype.srid}')"
+                # DuckDB refuses codes it doesn't know, and `spatial` has them
+                try:
+                    self._load_extensions(["spatial"])
+                    self.con.sql(f"SELECT CAST(NULL AS {column_type})")
+                except duckdb.Error:
+                    continue
+            else:
+                column_type = query_types.get(name, "")
+                # only a CRS that doesn't change the table's ibis type
+                if not column_type.startswith("GEOMETRY(") or (
+                    from_string(column_type).srid is not None
+                ):
+                    continue
+
+            column_def.set("kind", sge.DataType.build(column_type, dialect="duckdb"))
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
