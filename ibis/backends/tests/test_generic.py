@@ -841,7 +841,7 @@ def test_table_info_large(con):
                     reason="quantile is not supported",
                 ),
                 pytest.mark.notimpl(
-                    ["databricks"],
+                    ["databricks", "pyspark"],
                     raises=AssertionError,
                     reason="timestamp column is discarded",
                 ),
@@ -850,7 +850,6 @@ def test_table_info_large(con):
                         "clickhouse",
                         "exasol",
                         "impala",
-                        "pyspark",
                         "risingwave",
                     ],
                     raises=com.OperationNotDefinedError,
@@ -920,7 +919,7 @@ def test_table_info_large(con):
             ["name", "pos", "type", "count", "nulls", "unique", "mode"],
             marks=[
                 pytest.mark.notimpl(
-                    ["clickhouse", "exasol", "impala", "pyspark", "risingwave"],
+                    ["clickhouse", "exasol", "impala", "risingwave"],
                     raises=com.OperationNotDefinedError,
                     reason="mode is not supported",
                 ),
