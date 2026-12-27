@@ -495,6 +495,12 @@ class Backend(UrlFromPath, CHBackend):
         type_mapper = self.compiler.type_mapper
         return sch.Schema(dict(zip(names, map(type_mapper.from_string, types))))
 
+    def create_table(self, name: str, /, obj=None, **kwargs) -> ir.Table:
+        # the inherited method sends its DDL without running the pre-execute hooks
+        if isinstance(obj, ir.Expr):
+            self._register_udfs(obj)
+        return super().create_table(name, obj, **kwargs)
+
     def create_view(
         self,
         name: str,
@@ -510,6 +516,7 @@ class Backend(UrlFromPath, CHBackend):
                 "chDB views can't reference in-memory tables; "
                 "use `create_table` to copy the data instead"
             )
+        self._register_udfs(obj)
         return super().create_view(name, obj, database=database, overwrite=overwrite)
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:
