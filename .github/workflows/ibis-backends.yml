@@ -249,6 +249,23 @@ jobs:
             services:
               - flink
         include:
+          # the lock file doesn't cover DuckDB 1.5, so pin it in its own job
+          - os: ubuntu-latest
+            python-version: "3.12"
+            backend:
+              name: duckdb
+              title: DuckDB 1.5
+              serial: true
+              extras:
+                - --extra duckdb
+                - --extra deltalake
+                - --extra geospatial
+                - --extra examples
+                - --extra decompiler
+                - --extra polars
+              additional_deps:
+                - torch
+                - "'duckdb==1.5.6; python_version == \"3.12\"'"
           - os: ubuntu-latest
             python-version: "3.11"
             backend:
