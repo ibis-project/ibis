@@ -8,7 +8,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+import ibis
 import ibis.expr.datatypes as dt
+from ibis.expr.datatypes.value import normalizable
 
 
 class Foo(enum.Enum):
@@ -162,6 +164,42 @@ def test_normalize_timestamp(value, expected):
 def test_normalize_date(value, expected):
     normalized = dt.normalize(dt.date, value)
     assert normalized == expected
+
+
+@pytest.mark.parametrize(
+    ("dtype", "value", "expected"),
+    [
+        (
+            dt.Map(dt.date, dt.string),
+            {"2024-01-01": "a"},
+            {date(2024, 1, 1): "a"},
+        ),
+        (dt.Map(dt.int64, dt.string), {"1": "a", 2: "b"}, {1: "a", 2: "b"}),
+    ],
+)
+def test_normalize_map_keys(dtype, value, expected):
+    assert dt.normalize(dtype, value) == expected
+
+
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        (dt.Map(dt.int8, dt.string), {999: "a"}),
+        (dt.Map(dt.int64, dt.string), {"abc": "a"}),
+    ],
+)
+def test_normalize_invalid_map_keys(dtype, value):
+    with pytest.raises(TypeError):
+        dt.normalize(dtype, value)
+
+
+def test_normalizable_invalid_map_key():
+    assert not normalizable(dt.Map(dt.int64, dt.string), {"abc": "a"})
+
+
+def test_literal_invalid_map_key():
+    with pytest.raises(TypeError):
+        ibis.literal({"abc": "a"}, type="map<int64, string>")
 
 
 @pytest.mark.parametrize(
