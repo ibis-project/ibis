@@ -2448,8 +2448,12 @@ class Table(Expr, FixedTextJupyterMixin):
 
     def select(
         self,
-        *exprs: ir.Value | str | Iterable[ir.Value | str] | Deferred,
-        **named_exprs: ir.Value | str | Deferred,
+        *exprs: str
+        | ir.Value
+        | Selector
+        | Deferred
+        | Iterable[str | ir.Value | Selector | Deferred],
+        **named_exprs: str | ir.Value | Selector | Deferred,
     ) -> Table:
         """Compute a new table expression using `exprs` and `named_exprs`.
 
