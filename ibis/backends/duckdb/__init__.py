@@ -1464,8 +1464,8 @@ class Backend(
         self._run_pre_execute_hooks(expr)
         sql = self.compile(expr, limit=limit, params=params)
 
-        if vparse(self.version) >= vparse("2"):
-            # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
+        if vparse(self.version) >= vparse("1.5"):
+            # DuckDB 1.5 deprecated `fetch_record_batch` and 2.0 removed it
             result = self.con.sql(sql)
 
             def batch_producer(rel):
