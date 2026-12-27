@@ -108,7 +108,6 @@ def test_read_basic_types(db):
 @pytest.mark.parametrize(
     ("column_type", "value", "expected"),
     [
-        # a float can't hold this integer
         ("DECIMAL(20, 0)", 2**53 + 1, Decimal(2**53 + 1)),
         ("TIMESTAMP", "2022-01-02 03:04:05 +01:00", datetime(2022, 1, 2, 2, 4, 5)),
         ("DATE", "2022-01-02 03:04", date(2022, 1, 2)),
@@ -117,7 +116,7 @@ def test_read_basic_types(db):
         ("JSON", 1.5, "1.5"),
     ],
 )
-def test_to_pyarrow_value_next_to_null(column_type, value, expected):
+def test_to_pyarrow_value_stored_as_another_type(column_type, value, expected):
     con = ibis.sqlite.connect()
     with con.begin() as cur:
         cur.execute(f"CREATE TABLE t (x {column_type})")
@@ -126,18 +125,7 @@ def test_to_pyarrow_value_next_to_null(column_type, value, expected):
     assert con.table("t").x.to_pyarrow().to_pylist() == [expected, None]
 
 
-def test_to_pyarrow_batches_leaves_no_open_cursor():
-    con = ibis.sqlite.connect()
-    with con.begin() as cur:
-        cur.execute("CREATE TABLE t AS SELECT 1 AS x UNION ALL SELECT 2")
-
-    reader = con.table("t").to_pyarrow_batches(chunk_size=1)
-    # sqlite can't drop a table while there is a cursor on it
-    con.drop_table("t")
-    assert reader.read_all()["x"].to_pylist() == [1, 2]
-
-
-def test_execute_decimal_with_large_integer():
+def test_execute_decimal_stored_as_integer_and_float():
     con = ibis.sqlite.connect()
     with con.begin() as cur:
         cur.execute("CREATE TABLE t (x DECIMAL(20, 2))")

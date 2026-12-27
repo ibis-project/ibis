@@ -55,8 +55,14 @@ def _parse_time(text: str) -> datetime.time:
 def convert_values(values: Iterable[Any], dtype: dt.DataType) -> Iterable[Any]:
     """Convert the values of a column to the ones that pyarrow takes for its type.
 
-    SQLite only returns integers, floats, text and blobs, and a column can hold
-    any of them, whatever its type is.
+    SQLite has no types for dates, decimals or booleans, so the driver returns
+    them as integers, floats or text. pyarrow doesn't take those as they are:
+
+    | column type     | the driver returns      | pyarrow needs                   |
+    | --------------- | ----------------------- | ------------------------------- |
+    | `TIMESTAMP`     | `"2022-01-02 03:04:05"` | `datetime(2022, 1, 2, 3, 4, 5)` |
+    | `DECIMAL(4, 2)` | `1.5`                   | `Decimal("1.50")`               |
+    | `BOOLEAN`       | `1`                     | `True`                          |
     """
     if dtype.is_integer() or dtype.is_binary():
         return values

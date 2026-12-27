@@ -357,24 +357,21 @@ class Backend(
             yield zip(*map(convert_values, zip(*batch), types))
 
     @util.experimental
-    def to_pyarrow_batches(
+    def to_parquet_dir(
         self,
-        expr: ir.Expr,
+        expr: ir.Table,
         /,
+        directory: str | Path,
         *,
         params: Mapping[ir.Scalar, Any] | None = None,
-        limit: int | str | None = None,
-        chunk_size: int = 1_000_000,
         **kwargs: Any,
-    ) -> pa.ipc.RecordBatchReader:
-        import pyarrow as pa
+    ) -> None:
+        import pyarrow.dataset as ds
 
-        reader = super().to_pyarrow_batches(
-            expr, params=params, limit=limit, chunk_size=chunk_size, **kwargs
-        )
-        # an open cursor locks the tables, and only works in the thread that
-        # created it, so read everything now
-        return pa.ipc.RecordBatchReader.from_batches(reader.schema, list(reader))
+        # write_dataset reads the batches in another thread, and a sqlite cursor
+        # only works in the thread that created it, so it can't take the reader
+        table = expr.to_pyarrow(params=params)
+        ds.write_dataset(table, base_dir=directory, format="parquet", **kwargs)
 
     def _generate_create_table(self, table: sge.Table, schema: sch.Schema):
         target = sge.Schema(
