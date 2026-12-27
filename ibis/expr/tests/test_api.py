@@ -160,6 +160,37 @@ def test_memtable_column_names_match_schema():
     assert t.op().data.to_frame().columns.tolist() == ["a", "b"]
 
 
+def test_memtable_columns_rename_pyarrow_data():
+    pa = pytest.importorskip("pyarrow")
+
+    t = ibis.memtable(pa.table({"a": [1], "b": [10]}), columns=["b", "a"])
+    assert t.op().data.obj.column_names == ["b", "a"]
+    assert t.schema().names == ("b", "a")
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_memtable_columns_rename_polars_data(lazy):
+    pl = pytest.importorskip("polars")
+
+    df = pl.DataFrame({"a": [1], "b": [10]})
+    t = ibis.memtable(df.lazy() if lazy else df, columns=["b", "a"])
+    assert t.op().data.obj.columns == ["b", "a"]
+    assert t.schema().names == ("b", "a")
+
+
+@pytest.mark.parametrize("data", ["pyarrow", "polars"])
+def test_memtable_columns_length_mismatch_arrow_polars(data):
+    if data == "pyarrow":
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"a": [1], "b": [10]})
+    else:
+        pl = pytest.importorskip("polars")
+        table = pl.DataFrame({"a": [1], "b": [10]})
+
+    with pytest.raises(ValueError, match="must have an entry for each column"):
+        ibis.memtable(table, columns=["x"])
+
+
 @pytest.mark.parametrize(
     "op",
     [

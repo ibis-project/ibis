@@ -1406,6 +1406,26 @@ def test_memtable_column_naming_mismatch(con, monkeypatch, df, columns):
         ibis.memtable(df, columns=columns)
 
 
+def test_memtable_column_renaming_swaps_pyarrow_values(con, monkeypatch):
+    # GH #12265: renamed columns must carry their positional data
+    pa = pytest.importorskip("pyarrow")
+    monkeypatch.setattr(ibis.options, "default_backend", con)
+
+    t = ibis.memtable(pa.table({"a": [1], "b": [10]}), columns=["b", "a"])
+    assert t.select("b").to_pandas()["b"].tolist() == [1]
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_memtable_column_renaming_swaps_polars_values(con, monkeypatch, lazy):
+    # GH #12265: renamed columns must carry their positional data
+    pl = pytest.importorskip("polars")
+    monkeypatch.setattr(ibis.options, "default_backend", con)
+
+    df = pl.DataFrame({"a": [1], "b": [10]})
+    t = ibis.memtable(df.lazy() if lazy else df, columns=["b", "a"])
+    assert t.select("b").to_pandas()["b"].tolist() == [1]
+
+
 @pytest.mark.notyet(
     ["mssql", "exasol", "impala"],
     reason="various syntax errors reported",
