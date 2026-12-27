@@ -563,6 +563,9 @@ def point_table():
     return t.select("id", geom=t.x.point(t.y))
 
 
+@pytest.mark.skipif(
+    vparse(duckdb.__version__) < vparse("1.1"), reason="DuckDB writes no GeoParquet"
+)
 def test_to_parquet_keeps_geometry_type(tmp_path):
     con = ibis.duckdb.connect()
     path = tmp_path / "out.parquet"
