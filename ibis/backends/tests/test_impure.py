@@ -36,6 +36,7 @@ no_udfs = [
         [
             "bigquery",
             "clickhouse",
+            "db2",
             "druid",
             "exasol",
             "impala",
@@ -106,6 +107,7 @@ mark_impures = pytest.mark.parametrize(
                 *no_uuids,
                 pytest.mark.notyet("impala", reason="instances are uncorrelated"),
                 datafusion_inlines_volatile,
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
             id="uuid",
         ),
@@ -180,6 +182,7 @@ impure_params_uncorrelated = pytest.mark.parametrize(
                     reason="instances are correlated; but sometimes this passes and it's not clear why",
                     strict=False,
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
             id="uuid",
         ),

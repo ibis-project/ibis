@@ -23,6 +23,7 @@ from ibis.backends.tests.errors import (
     DuckDBInvalidInputException,
     ExaQueryError,
     GoogleBadRequest,
+    IbmDb2Error,
     ImpalaHiveServer2Error,
     ImpalaOperationalError,
     MySQLOperationalError,
@@ -112,7 +113,10 @@ def test_date_extract(backend, alltypes, df, attr, expr_fn):
         ),
         "hour",
         "minute",
-        "second",
+        pytest.param(
+            "second",
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+        ),
     ],
 )
 def test_timestamp_extract(backend, alltypes, df, attr):
@@ -150,6 +154,7 @@ def test_timestamp_extract(backend, alltypes, df, attr):
         "pyspark",
         "flink",
         "databricks",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
     reason="backend doesn't appear to support this operation directly",
@@ -190,6 +195,7 @@ def test_extract_iso_year(backend, alltypes, df, transform):
     raises=com.OperationNotDefinedError,
     reason="backend doesn't appear to support this operation directly",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_iso_year_does_not_match_date_year(con):
     expr = ibis.date("2022-01-01").iso_year()
     assert con.execute(expr) == 2021
@@ -210,14 +216,19 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
         param(methodcaller("day"), 1, id="day"),
         param(methodcaller("hour"), 14, id="hour"),
         param(methodcaller("minute"), 48, id="minute"),
-        param(methodcaller("second"), 5, id="second"),
+        param(
+            methodcaller("second"),
+            5,
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="second",
+        ),
         param(
             methodcaller("millisecond"),
             359,
             id="millisecond",
             marks=[
                 pytest.mark.notimpl(
-                    ["druid", "oracle"], raises=com.OperationNotDefinedError
+                    ["druid", "oracle", "db2"], raises=com.OperationNotDefinedError
                 ),
             ],
         ),
@@ -229,6 +240,7 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
                 pytest.mark.notimpl(
                     ["druid", "oracle", "exasol"], raises=com.OperationNotDefinedError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -241,6 +253,7 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
                     raises=com.OperationNotDefinedError,
                 ),
                 mark_notyet_risingwave_14670,
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -256,7 +269,7 @@ def test_timestamp_extract_literal(con, func, expected):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
-@pytest.mark.notimpl(["oracle", "druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["oracle", "druid", "db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notyet(
     ["pyspark", "databricks"],
     raises=com.UnsupportedOperationError,
@@ -284,7 +297,7 @@ def test_timestamp_extract_microseconds(backend, alltypes, df):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
-@pytest.mark.notimpl(["oracle", "druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["oracle", "druid", "db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notyet(["sqlite"], raises=AssertionError)
 def test_timestamp_extract_milliseconds(backend, alltypes, df):
     expr = alltypes.timestamp_col.millisecond().name("millisecond")
@@ -302,6 +315,7 @@ def test_timestamp_extract_milliseconds(backend, alltypes, df):
     strict=False,
 )
 @pytest.mark.notimpl(["oracle"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
 @pytest.mark.notimpl(
     ["bigquery"],
@@ -341,6 +355,7 @@ def test_timestamp_extract_epoch_seconds(backend, alltypes, df):
     raises=AssertionError,
     reason="the compiled expression keeps the fractional seconds",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_timestamp_extract_epoch_seconds_subsecond(con):
     # epoch_seconds is typed as an integer, so a timestamp with a sub-second
     # component must not retain a fractional part in the result.
@@ -476,6 +491,7 @@ def test_timestamp_extract_week_of_year(backend, alltypes, df):
                     raises=Py4JJavaError,
                     reason="nanoseconds not supported in truncation",
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -486,6 +502,7 @@ def test_timestamp_extract_week_of_year(backend, alltypes, df):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_timestamp_truncate(backend, alltypes, df, ibis_unit, pandas_unit):
     expr = alltypes.timestamp_col.truncate(ibis_unit).name("tmp")
 
@@ -529,6 +546,7 @@ def test_timestamp_truncate(backend, alltypes, df, ibis_unit, pandas_unit):
     strict=False,
 )
 @pytest.mark.notimpl(["druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_date_truncate(backend, alltypes, df, unit):
     expr = alltypes.timestamp_col.date().truncate(unit).name("tmp")
 
@@ -737,6 +755,7 @@ def test_integer_to_interval_timestamp(
 )
 @pytest.mark.notimpl(["druid"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_integer_to_interval_date(backend, con, alltypes, df, unit):
     interval = alltypes.int_col.as_interval(unit)
     month = alltypes.date_string_col[:2]
@@ -793,7 +812,7 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
             id="timestamp-add-interval-binop",
             marks=[
                 pytest.mark.notimpl(
-                    ["snowflake", "sqlite", "bigquery", "exasol", "mssql"],
+                    ["snowflake", "sqlite", "bigquery", "exasol", "mssql", "db2"],
                     raises=com.OperationNotDefinedError,
                 ),
                 pytest.mark.notimpl(["impala"], raises=com.UnsupportedOperationError),
@@ -817,7 +836,15 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
             id="timestamp-add-interval-binop-different-units",
             marks=[
                 pytest.mark.notimpl(
-                    ["sqlite", "polars", "snowflake", "bigquery", "exasol", "mssql"],
+                    [
+                        "sqlite",
+                        "polars",
+                        "snowflake",
+                        "bigquery",
+                        "exasol",
+                        "mssql",
+                        "db2",
+                    ],
                     raises=com.OperationNotDefinedError,
                 ),
                 pytest.mark.notimpl(["impala"], raises=com.UnsupportedOperationError),
@@ -898,6 +925,7 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
                     reason="pyarrow.lib.ArrowInvalid: Casting from duration[us] to duration[s] would lose data",
                 ),
                 sqlite_without_ymd_intervals,
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -933,6 +961,7 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
                     raises=AssertionError,
                     reason="apparent over/underflow",
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -1174,6 +1203,7 @@ def test_interval_add_cast_column(backend, alltypes, df):
     strict=False,
 )
 @pytest.mark.notimpl(["druid", "exasol"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_strftime(backend, alltypes, df, expr_fn, pandas_pattern):
     expr = expr_fn(alltypes)
     expected = df.timestamp_col.dt.strftime(pandas_pattern).rename("formatted")
@@ -1270,7 +1300,7 @@ unit_factors = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}
     strict=False,
 )
 @pytest.mark.notimpl(
-    ["mysql", "singlestoredb", "postgres", "risingwave", "sqlite", "oracle"],
+    ["mysql", "singlestoredb", "postgres", "risingwave", "sqlite", "oracle", "db2"],
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
@@ -1360,6 +1390,7 @@ def test_integer_to_timestamp(backend, con, unit):
     ["clickhouse", "sqlite", "datafusion", "mssql", "druid", "exasol"],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_string_as_timestamp(alltypes, fmt):
     table = alltypes
     result = table.mutate(date=table.date_string_col.as_timestamp(fmt)).execute()
@@ -1373,9 +1404,27 @@ def test_string_as_timestamp(alltypes, fmt):
 @pytest.mark.parametrize(
     ("method", "value", "fmt"),
     [
-        param("as_date", "2021-01-02", "%Y-%m-%d", id="date"),
         param(
-            "as_timestamp", "2021-01-02 03:04:05", "%Y-%m-%d %H:%M:%S", id="timestamp"
+            "as_date",
+            "2021-01-02",
+            "%Y-%m-%d",
+            id="date",
+            marks=pytest.mark.notimpl(
+                ["db2"],
+                raises=com.OperationNotDefinedError,
+                reason="DB2 has no STR_TO_DATE function",
+            ),
+        ),
+        param(
+            "as_timestamp",
+            "2021-01-02 03:04:05",
+            "%Y-%m-%d %H:%M:%S",
+            id="timestamp",
+            marks=pytest.mark.notimpl(
+                ["db2"],
+                raises=com.OperationNotDefinedError,
+                reason="string-to-timestamp with a format is not implemented",
+            ),
         ),
     ],
 )
@@ -1450,6 +1499,7 @@ def test_string_as_temporal_with_format(con, method, value, fmt):
     ["clickhouse", "sqlite", "datafusion", "mssql", "druid", "exasol"],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_string_as_date(alltypes, fmt):
     table = alltypes
     result = table.mutate(date=table.date_string_col.as_date(fmt)).execute()
@@ -1471,8 +1521,24 @@ def build_single_digit_date_col(con):
 @pytest.mark.parametrize(
     "expr_fn",
     [
-        param(lambda _: ibis.literal("1/2/2021").as_date("%m/%d/%Y"), id="literal"),
-        param(build_single_digit_date_col, id="column"),
+        param(
+            lambda _: ibis.literal("1/2/2021").as_date("%m/%d/%Y"),
+            id="literal",
+            marks=pytest.mark.notimpl(
+                ["db2"],
+                raises=com.OperationNotDefinedError,
+                reason="DB2 has no STR_TO_DATE function",
+            ),
+        ),
+        param(
+            build_single_digit_date_col,
+            id="column",
+            marks=pytest.mark.notimpl(
+                ["db2"],
+                raises=IbmDb2Error,
+                reason="DB2 requires FROM clause for scalar SELECT",
+            ),
+        ),
     ],
 )
 @pytest.mark.notyet(
@@ -1517,6 +1583,7 @@ def test_string_as_date_single_digit_month_day(backend, con, expr_fn):
     reason="Materialize doesn't support time string parsing - backend limitation",
 )
 @pytest.mark.notimpl(["sqlite"], raises=com.UnsupportedOperationError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_string_as_time(backend, alltypes):
     fmt = "%H:%M:%S"
     table = alltypes.mutate(
@@ -1547,6 +1614,7 @@ def test_string_as_time(backend, alltypes):
 @pytest.mark.notimpl(["druid", "oracle"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
 @mark_notyet_risingwave_14670
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_scalar(con, date, expected_index, expected_day):
     expr = ibis.literal(date).cast(dt.date)
     result_index = con.execute(expr.day_of_week.index().name("tmp"))
@@ -1564,6 +1632,7 @@ def test_day_of_week_scalar(con, date, expected_index, expected_day):
 )
 @pytest.mark.notimpl(["oracle", "exasol", "druid"], raises=com.OperationNotDefinedError)
 @mark_notyet_risingwave_14670
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_column(backend, alltypes, df):
     expr = alltypes.timestamp_col.day_of_week
 
@@ -1598,6 +1667,7 @@ def test_day_of_week_column(backend, alltypes, df):
     ],
 )
 @pytest.mark.notimpl(["oracle", "druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_column_group_by(
     backend, alltypes, df, day_of_week_expr, day_of_week_pandas
 ):
@@ -1668,6 +1738,7 @@ DATE_BACKEND_TYPES = {
 
 
 @pytest.mark.notimpl(["exasol", "druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_date_literal(con, backend):
     expr = ibis.date(2022, 2, 4)
     result = con.execute(expr)
@@ -1696,7 +1767,7 @@ TIMESTAMP_BACKEND_TYPES = {
 
 
 @pytest.mark.notimpl(
-    ["pyspark", "mysql", "singlestoredb", "exasol", "oracle", "databricks"],
+    ["pyspark", "mysql", "singlestoredb", "exasol", "oracle", "databricks", "db2"],
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notyet(["impala"], raises=com.OperationNotDefinedError)
@@ -1713,7 +1784,7 @@ def test_timestamp_literal(con, backend):
 
 
 @pytest.mark.notimpl(
-    ["mysql", "singlestoredb", "pyspark", "exasol", "databricks"],
+    ["mysql", "singlestoredb", "pyspark", "exasol", "databricks", "db2"],
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notyet(["impala", "oracle"], raises=com.OperationNotDefinedError)
@@ -1776,7 +1847,7 @@ TIME_BACKEND_TYPES = {
 
 
 @pytest.mark.notimpl(
-    ["datafusion", "pyspark", "mysql", "singlestoredb", "oracle", "databricks"],
+    ["datafusion", "pyspark", "mysql", "singlestoredb", "oracle", "databricks", "db2"],
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notyet(
@@ -1828,6 +1899,11 @@ def test_time_literal(con, backend):
                     ["flink"],
                     raises=AssertionError,
                     reason="flink doesn't preserve subsecond information",
+                ),
+                pytest.mark.notimpl(
+                    ["db2"],
+                    raises=AssertionError,
+                    reason="db2 truncates subsecond precision",
                 ),
             ],
         ),
@@ -1908,6 +1984,7 @@ INTERVAL_BACKEND_TYPES = {
     raises=AssertionError,
 )
 @pytest.mark.notimpl(["athena"], raises=PyAthenaOperationalError)
+@pytest.mark.notimpl(["db2"], raises=IbmDb2Error)
 def test_interval_literal(con, backend):
     expr = ibis.interval(1, unit="s")
     result = con.execute(expr)
@@ -1925,6 +2002,7 @@ def test_interval_literal(con, backend):
     strict=False,
 )
 @pytest.mark.notimpl(["exasol", "druid"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_date_column_from_ymd(backend, con, alltypes, df):
     c = alltypes.timestamp_col
     expr = ibis.date(c.year(), c.month(), c.day())
@@ -1942,7 +2020,7 @@ def test_date_column_from_ymd(backend, con, alltypes, df):
     strict=False,
 )
 @pytest.mark.notimpl(
-    ["pyspark", "mysql", "singlestoredb", "exasol", "databricks"],
+    ["pyspark", "mysql", "singlestoredb", "exasol", "databricks", "db2"],
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notyet(["impala", "oracle"], raises=com.OperationNotDefinedError)
@@ -1988,7 +2066,7 @@ def test_date_column_from_iso(backend, con, alltypes, df):
     backend.assert_series_equal(golden.rename("tmp"), actual.rename("tmp"))
 
 
-@pytest.mark.notimpl(["druid", "oracle"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["druid", "oracle", "db2"], raises=com.OperationNotDefinedError)
 def test_timestamp_extract_milliseconds_with_big_value(con):
     timestamp = ibis.timestamp("2021-01-01 01:30:59.333456")
     millis = timestamp.millisecond()
@@ -2267,6 +2345,11 @@ def test_large_timestamp(con):
                     reason="precision for type timestamp or timestamptz must be between 0 and 6",
                 ),
                 pytest.mark.notyet(["athena"], raises=PyAthenaOperationalError),
+                pytest.mark.notimpl(
+                    ["db2"],
+                    raises=AssertionError,
+                    reason="db2 truncates nanoseconds",
+                ),
             ],
         ),
     ],
@@ -2352,6 +2435,7 @@ def test_cast_string_to_timestamp_keeps_default_precision(con):
                     ["exasol", "materialize", "polars", "sqlite", "oracle", "impala"],
                     raises=com.OperationNotDefinedError,
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(ibis.date("1992-09-30"), ibis.date("1992-10-01"), "day", 1, id="date"),
@@ -2386,6 +2470,7 @@ def test_cast_string_to_timestamp_keeps_default_precision(con):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_delta(con, start, end, unit, expected):
     expr = end.delta(start, unit=unit)
     assert con.execute(expr) == expected
@@ -2497,6 +2582,7 @@ def test_delta(con, start, end, unit, expected):
     strict=False,
 )
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(
     ["risingwave"],
     raises=PsycoPg2InternalError,
@@ -2538,6 +2624,7 @@ def test_timestamp_bucket(backend, kws, pd_freq):
 )
 @pytest.mark.parametrize("offset_mins", [2, -2], ids=["pos", "neg"])
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(
     ["risingwave"],
     raises=PsycoPg2InternalError,
@@ -2684,6 +2771,7 @@ def test_date_scalar(con, value, func):
 @pytest.mark.notyet(
     ["datafusion", "druid", "exasol"], raises=com.OperationNotDefinedError
 )
+@pytest.mark.notyet(["db2"], raises=com.OperationNotDefinedError)
 def test_simple_unix_date_offset(con):
     s = "2023-04-07"
     d = ibis.date(s)

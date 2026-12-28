@@ -12,6 +12,7 @@ import ibis.expr.datatypes as dt
 from ibis.backends.tests.errors import (
     ClickHouseDatabaseError,
     GoogleBadRequest,
+    IbmDb2Error,
     ImpalaHiveServer2Error,
     MySQLOperationalError,
     MySQLProgrammingError,
@@ -317,6 +318,7 @@ with pytest.warns(FutureWarning, match="v9.0"):
         ),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_bounded_expanding_window(
     backend, alltypes, df, result_fn, expected_fn
 ):
@@ -369,6 +371,7 @@ def test_grouped_bounded_expanding_window(
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "flink",
@@ -400,6 +403,7 @@ def test_grouped_bounded_expanding_window(
         ),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_ungrouped_bounded_expanding_window(
     backend, alltypes, df, result_fn, expected_fn
 ):
@@ -428,6 +432,7 @@ def test_ungrouped_bounded_expanding_window(
     ids=["zero-two", "none-zero-two"],
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_bounded_following_window(backend, alltypes, df, preceding, following):
     window = ibis.window(
         preceding=preceding,
@@ -519,6 +524,7 @@ def test_grouped_bounded_following_window(backend, alltypes, df, preceding, foll
         ),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_bounded_preceding_window(
     backend, alltypes, df, window_fn, window_size
 ):
@@ -561,6 +567,7 @@ def test_grouped_bounded_preceding_window(
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "flink",
@@ -592,6 +599,7 @@ def test_grouped_bounded_preceding_window(
         ),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_unbounded_window(backend, alltypes, df, result_fn, expected_fn):
     # Define a window that is
     # 1) Grouped
@@ -626,6 +634,7 @@ def test_grouped_unbounded_window(backend, alltypes, df, result_fn, expected_fn)
     reason="Feature is not yet implemented: Window function with empty PARTITION BY is not supported yet",
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_simple_ungrouped_unbound_following_window(
     backend, alltypes, ibis_method_name, pandas_fn
 ):
@@ -653,6 +662,7 @@ def test_simple_ungrouped_unbound_following_window(
     raises=PsycoPg2InternalError,
     reason="Feature is not yet implemented: Window function with empty PARTITION BY is not supported yet",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
     t = alltypes.filter(alltypes.double_col < 50).order_by("id")
     w = ibis.window(rows=(0, None), order_by=ibis.null())
@@ -715,6 +725,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "flink",
@@ -754,6 +765,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "impala",
@@ -823,6 +835,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     reason="Feature is not yet implemented: Window function with empty PARTITION BY is not supported yet",
                 ),
                 pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError),
+                pytest.mark.notimpl(["db2"], raises=IbmDb2Error),
             ],
         ),
         param(
@@ -867,6 +880,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     reason="Feature is not yet implemented: Window function with empty PARTITION BY is not supported yet",
                 ),
                 pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError),
+                pytest.mark.notimpl(["db2"], raises=IbmDb2Error),
             ],
         ),
         param(
@@ -879,6 +893,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "flink",
@@ -913,6 +928,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
                     [
                         "bigquery",
                         "clickhouse",
+                        "db2",
                         "duckdb",
                         "druid",
                         "impala",
@@ -939,6 +955,7 @@ def test_simple_ungrouped_window_with_scalar_order_by(alltypes):
         ),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_ungrouped_unbounded_window(
     backend, alltypes, df, result_fn, expected_fn, ordered
 ):
@@ -984,6 +1001,7 @@ def test_ungrouped_unbounded_window(
     reason="Materialize doesn't support INTERVAL in RANGE window frames",
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_bounded_range_window(backend, alltypes, df):
     # Explanation of the range window spec below:
     #
@@ -1050,6 +1068,7 @@ def test_grouped_bounded_range_window(backend, alltypes, df):
     reason="Feature is not yet implemented: Unrecognized window function: percent_rank",
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_percent_rank_whole_table_no_order_by(backend, alltypes, df):
     expr = alltypes.mutate(val=lambda t: t.id.percent_rank())
 
@@ -1061,6 +1080,7 @@ def test_percent_rank_whole_table_no_order_by(backend, alltypes, df):
 
 
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_grouped_ordered_window_coalesce(backend, alltypes, df):
     t = alltypes
     expr = (
@@ -1100,6 +1120,7 @@ def test_grouped_ordered_window_coalesce(backend, alltypes, df):
     reason="Feature is not yet implemented: Window function with empty PARTITION BY is not supported yet",
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_mutate_window_filter(backend, alltypes):
     t = alltypes
     win = ibis.window(order_by=[t.id])
@@ -1115,6 +1136,7 @@ def test_mutate_window_filter(backend, alltypes):
 
 
 @pytest.mark.notimpl(["druid", "athena"], raises=com.TableNotFound)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_first_last(backend):
     t = backend.win
     w = ibis.window(group_by=t.g, order_by=[t.x, t.y], preceding=1, following=0)
@@ -1179,6 +1201,7 @@ def test_first_last(backend):
     reason="Materialize doesn't support INTERVAL in RANGE window frames",
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_range_expression_bounds(backend):
     t = ibis.memtable(
         {
@@ -1233,6 +1256,7 @@ def test_range_expression_bounds(backend):
     raises=com.OperationNotDefinedError,
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_rank_followed_by_over_call_merge_frames(backend, alltypes, df):
     # GH #7631
     t = alltypes
@@ -1270,6 +1294,7 @@ def test_rank_followed_by_over_call_merge_frames(backend, alltypes, df):
     strict=False,
 )
 @pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_windowed_order_by_sequence_is_preserved(con):
     table = ibis.memtable({"bool_col": [True, False, False, None, True]})
     window = ibis.window(
@@ -1299,6 +1324,7 @@ def test_windowed_order_by_sequence_is_preserved(con):
     raises=PsycoPg2InternalError,
     reason="Window function with empty PARTITION BY is not supported due to performance issues",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_duplicate_ordered_sum(con):
     expr = (
         ibis.memtable(
@@ -1332,6 +1358,7 @@ def test_duplicate_ordered_sum(con):
     assert result[2:] in ([60, 100], [70, 100], [100, 60], [100, 70])
 
 
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_over_with_scalar_group_by(backend, alltypes):
     """You can pass a scalar value to the group_by of a WindowFunction, and that works fine.
     All values have the same grouping key, so it is basically a noop, but it works.

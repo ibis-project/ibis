@@ -23,6 +23,11 @@ datafusion:
       - any-glob-to-any-file: "ibis/backends/datafusion/**"
       - any-glob-to-any-file: "ibis/backends/sql/compilers/datafusion/**"
 
+db2:
+  - changed-files:
+      - any-glob-to-any-file: "ibis/backends/db2/**"
+      - any-glob-to-any-file: "ibis/backends/sql/compilers/db2/**"
+
 druid:
   - changed-files:
       - any-glob-to-any-file: "ibis/backends/druid/**"
