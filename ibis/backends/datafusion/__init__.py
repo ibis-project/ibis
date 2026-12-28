@@ -113,7 +113,10 @@ class Backend(
         return importlib.metadata.version("datafusion")
 
     def do_connect(
-        self, config: Mapping[str, str | Path] | SessionContext | None = None
+        self,
+        config: Mapping[str, str | Path] | SessionContext | None = None,
+        *,
+        sql_parser_dialect: str | None = None,
     ) -> None:
         """Create a DataFusion `Backend` for use with Ibis.
 
@@ -122,6 +125,10 @@ class Backend(
         config
             Mapping of table names to files (deprecated in 10.0) or a `SessionContext`
             instance.
+
+        sql_parser_dialect
+            SQL parser dialect for new sessions. Defaults to PostgreSQL.
+            Use "Generic" to allow DataFusion's SELECT * EXCLUDE and EXCEPT.
 
         Examples
         --------
@@ -134,6 +141,10 @@ class Backend(
         ['mytable']
         """
         if isinstance(config, SessionContext):
+            if sql_parser_dialect is not None:
+                raise ValueError(
+                    "Set the SQL parser dialect on the supplied SessionContext"
+                )
             (self.con, config) = (config, None)
         else:
             if config is not None and not isinstance(config, Mapping):
@@ -146,7 +157,10 @@ class Backend(
                 )
             if SessionConfig is not None:
                 df_config = SessionConfig(
-                    {"datafusion.sql_parser.dialect": "PostgreSQL"}
+                    {
+                        "datafusion.sql_parser.dialect": sql_parser_dialect
+                        or "PostgreSQL"
+                    }
                 ).with_information_schema(True)
             else:
                 df_config = None
