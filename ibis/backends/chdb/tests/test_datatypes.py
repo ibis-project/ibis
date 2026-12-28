@@ -121,6 +121,18 @@ def test_nested_datetime_column(mem):
     assert result == [{"f0": datetime.datetime(2026, 7, 22, 1, 2, 3)}]
 
 
+def test_datetime_where_a_scale_is_expected(mem):
+    # typed timestamp(6), but chDB returns the first argument's seconds
+    t = mem.sql(
+        "SELECT toDateTime('2026-07-22 01:02:03') AS s, "
+        "toDateTime64('2026-07-22 01:02:03', 6) AS us"
+    )
+    expr = ibis.coalesce(t.s, t.us)
+    expected = datetime.datetime(2026, 7, 22, 1, 2, 3)
+    assert mem.to_pyarrow(expr).to_pylist() == [expected]
+    assert mem.to_pyarrow(ibis.array([expr])).to_pylist() == [[expected]]
+
+
 @pytest.mark.parametrize("column", ["v4", "v6", "uuid"])
 def test_nested_inet_or_uuid_raises(mem, column):
     # this UUID's bytes are valid text, so they would come back as a string

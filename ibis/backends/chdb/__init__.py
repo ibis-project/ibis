@@ -160,11 +160,10 @@ class ChdbArrowConverter(PyArrowData):
         if dtype.is_null() or pa.types.is_null(pa_type) or column.null_count == n:
             return pa.nulls(n, type=pa_type)
 
-        # scale-less DateTime arrives as uint32 seconds; uint32->timestamp is
-        # not a legal Arrow cast, so route through int64.
+        # DateTime arrives as uint32 seconds, whatever scale Ibis expects;
+        # uint32->timestamp is not a legal Arrow cast, so route through int64.
         if dtype.is_timestamp() and pa.types.is_integer(column.type):
-            unit = "s" if dtype.scale is None else pa_type.unit
-            target = pa.timestamp(unit, tz=dtype.timezone)
+            target = pa.timestamp("s", tz=dtype.timezone)
             return column.cast(pa.int64()).cast(target).cast(pa_type)
 
         if dtype.is_interval() and pa.types.is_integer(column.type):
@@ -196,9 +195,7 @@ class ChdbArrowConverter(PyArrowData):
             and pa.types.is_list(column.type)
             and pa.types.is_integer(column.type.value_type)
         ):
-            value = dtype.value_type
-            unit = "s" if value.scale is None else pa_type.value_type.unit
-            inner = pa.timestamp(unit, tz=value.timezone)
+            inner = pa.timestamp("s", tz=dtype.value_type.timezone)
             return column.cast(pa.list_(pa.int64())).cast(pa.list_(inner)).cast(pa_type)
 
         # a cast would read the seconds as microseconds, the address as a number
