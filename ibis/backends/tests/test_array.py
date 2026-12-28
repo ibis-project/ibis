@@ -1914,3 +1914,13 @@ def test_flatten(con):
     result = con.execute(expr)
     expected = pd.Series([[1, 5, 7, 3, 4]], name="result")
     tm.assert_series_equal(result, expected)
+
+
+def test_array_medians(con):
+    if con.name not in ("duckdb", "polars"):
+        pytest.skip("Backend does not support this operation")
+
+    t = ibis.memtable({"a": [[3, 1, 2], [1, None, 4], [], [None], None]})
+    expr = t.a.medians()
+    assert expr.type() == dt.float64
+    assert con.to_pyarrow(expr).to_pylist() == [2.0, 2.5, None, None, None]
