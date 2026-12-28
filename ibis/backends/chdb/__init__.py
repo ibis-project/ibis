@@ -113,8 +113,8 @@ def _unconverted(typ: pa.DataType, dtype: dt.DataType) -> bool:
     return (
         dtype.is_timestamp() and dtype.scale is None and pa.types.is_integer(typ)
     ) or (
-        dtype.is_inet()
-        and (pa.types.is_integer(typ) or pa.types.is_fixed_size_binary(typ))
+        (dtype.is_inet() or dtype.is_uuid())
+        and not (pa.types.is_string(typ) or pa.types.is_null(typ))
     )
 
 
@@ -201,12 +201,14 @@ class ChdbArrowConverter(PyArrowData):
             inner = pa.timestamp(unit, tz=value.timezone)
             return column.cast(pa.list_(pa.int64())).cast(pa.list_(inner)).cast(pa_type)
 
-        # a cast would read the seconds as microseconds and the address as a number
+        # a cast would read the seconds as microseconds, the address as a number
+        # and the UUID's bytes as text
         if _unconverted(column.type, dtype):
             raise com.UnsupportedOperationError(
-                f"chDB can't return {dtype}: nested IP addresses and timestamps "
-                "without a scale aren't supported yet. Cast the timestamps to a "
-                "type with a scale, like timestamp(6), and the addresses to string"
+                f"chDB can't return {dtype}: nested IP addresses, UUIDs and "
+                "timestamps without a scale aren't supported yet. Cast the "
+                "timestamps to a type with a scale, like timestamp(6), and the "
+                "addresses and UUIDs to string"
             )
 
         # nullable values come back as a dense union; resolve to plain values.

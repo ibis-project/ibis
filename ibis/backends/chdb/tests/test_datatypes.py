@@ -121,9 +121,13 @@ def test_nested_datetime_column(mem):
     assert result == [{"f0": datetime.datetime(2026, 7, 22, 1, 2, 3)}]
 
 
-@pytest.mark.parametrize("column", ["v4", "v6"])
-def test_nested_inet_raises(mem, column):
-    t = mem.sql("SELECT toIPv4('127.0.0.1') AS v4, toIPv6('::1') AS v6")
+@pytest.mark.parametrize("column", ["v4", "v6", "uuid"])
+def test_nested_inet_or_uuid_raises(mem, column):
+    # this UUID's bytes are valid text, so they would come back as a string
+    t = mem.sql(
+        "SELECT toIPv4('127.0.0.1') AS v4, toIPv6('::1') AS v6, "
+        "toUUID('00000000-0000-0000-0000-000000000001') AS uuid"
+    )
     with pytest.raises(com.UnsupportedOperationError, match="IP addresses"):
         mem.to_pyarrow(t[column].collect())
 
