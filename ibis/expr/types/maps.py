@@ -374,6 +374,27 @@ class MapValue(Value):
         """
         return ops.MapValues(self).to_expr()
 
+    def items(self) -> ir.ArrayValue:
+        """Return an array of key/value structs, one per map entry.
+
+        Unnest the result once to keep each key together with its value.
+
+        Examples
+        --------
+        >>> import ibis
+        >>> t = ibis.table({"m": "map<string, int64>"}, name="t")
+        >>> entries = t.select(entry=t.m.items().unnest())
+        >>> entries.entry.type().names
+        ('key', 'value')
+        """
+        import ibis
+
+        return (
+            self.keys()
+            .zip(self.values())
+            .map(lambda pair: ibis.struct({"key": pair.f1, "value": pair.f2}))
+        )
+
     def __add__(self, other: MapValue) -> MapValue:
         """Concatenate this map with another.
 
