@@ -63,9 +63,9 @@ _UDF_INPUT_TYPE_MAPPING = {
 def _keeps_duckdb_type(native: pa.DataType, target: pa.DataType) -> bool:
     """Whether record batches keep DuckDB's type `native` instead of `target`.
 
-    That is only where casting to `target` isn't certain to work: for intervals
-    and unions, which pyarrow can't cast, and for decimals with more decimal
-    places than ibis expects, as it does for some decimal products.
+    DuckDB's type is kept where casting it to `target` could fail: pyarrow can't
+    cast intervals or unions, and a decimal with more decimal places than
+    `target`, as in some decimal products, can't be cast without losing digits.
     """
     import pyarrow as pa
 
@@ -73,25 +73,12 @@ def _keeps_duckdb_type(native: pa.DataType, target: pa.DataType) -> bool:
         return True
     if pa.types.is_decimal(native):
         return pa.types.is_decimal(target) and native.scale > target.scale
-    if (
-        pa.types.is_list(native)
-        or pa.types.is_large_list(native)
-        or pa.types.is_fixed_size_list(native)
-    ):
-        return (
-            pa.types.is_list(target) or pa.types.is_large_list(target)
-        ) and _keeps_duckdb_type(native.value_type, target.value_type)
-    if pa.types.is_struct(native):
-        return pa.types.is_struct(target) and any(
-            _keeps_duckdb_type(child.type, field.type)
-            for child, field in zip(native, target)
-        )
-    if pa.types.is_map(native):
-        return pa.types.is_map(target) and (
-            _keeps_duckdb_type(native.key_type, target.key_type)
-            or _keeps_duckdb_type(native.item_type, target.item_type)
-        )
-    return False
+    # look inside lists, structs and maps, which have no fields in common with
+    # other types
+    return any(
+        _keeps_duckdb_type(native.field(i).type, target.field(i).type)
+        for i in range(min(native.num_fields, target.num_fields))
+    )
 
 
 class _Settings:
@@ -1410,16 +1397,22 @@ class Backend(
                 ...
         ```
 
+        You can also use the reader without a `with` block, but then you risk
+        errors or unexpected results if you don't read all of it. From DuckDB
+        2.0, for example, other queries on the connection raise until the reader
+        is closed or deleted.
+
         With pyarrow older than 17 and DuckDB 2.0 or later, closing the reader
-        may not release the result, so `del reader` too.
+        may not release the result, so `del reader` too. We recommend pyarrow 17
+        or later to avoid this.
 
         Don't run another query on the same connection while reading. Before
         DuckDB 2.0 that silently truncates the reader's results, and from 2.0
         the other query raises an error. A `with` block can't help with either.
         Passing the reader back to the same connection, e.g. with
         `con.con.register`, can hang. To write while reading, use a new cursor
-        of the connection, or a separate connection. A cursor can't see
-        temporary tables.
+        of the connection, or a separate connection. A cursor sees the same
+        tables, except temporary ones.
 
         ```python
         writer = ibis.duckdb.from_connection(con.con.cursor())
@@ -1448,7 +1441,7 @@ class Backend(
 
         table_expr = expr.as_table()
         relation = self._to_duckdb_relation(table_expr, params=params, limit=limit)
-        if hasattr(relation, "to_arrow_reader"):
+        if vparse(self.version) >= vparse("1.5"):
             # DuckDB 1.5 deprecated `fetch_arrow_reader`
             reader = relation.to_arrow_reader(chunk_size)
         else:

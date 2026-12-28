@@ -119,6 +119,12 @@ def test_batches_match_table(con, t, build):
             lambda t: t.select(r=ibis.struct({"x": t.dec * t.dec})),
             id="struct-of-product",
         ),
+        param(
+            lambda t: t.select(
+                r=ibis.map(ibis.array([t.s]), ibis.array([t.dec * t.dec]))
+            ),
+            id="map-of-product",
+        ),
         param(lambda t: t.select(r=t.ts - t.ts), id="interval"),
     ],
 )
@@ -204,9 +210,17 @@ def test_every_batch_is_cast(con):
     assert pa.Table.from_batches(batches).equals(con.to_pyarrow(expr))
 
 
-def test_union_keeps_duckdb_type(con):
-    # pyarrow can't cast unions, so `to_pyarrow` fails on them
-    query = "SELECT union_value(k := 1) AS r"
+@pytest.mark.parametrize(
+    "query",
+    [
+        param("SELECT union_value(k := 1) AS r", id="union"),
+        param("SELECT [INTERVAL 1 DAY] AS r", id="array-of-intervals"),
+    ],
+)
+def test_uncastable_types_keep_duckdb_type(con, query):
+    # pyarrow can't cast these, so `to_pyarrow` fails on them
+    with pytest.raises(pa.ArrowNotImplementedError):
+        con.to_pyarrow(con.sql(query))
     native = con.con.sql(query).to_arrow_table()
 
     with con.to_pyarrow_batches(con.sql(query)) as reader:
