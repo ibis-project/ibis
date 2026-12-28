@@ -322,6 +322,17 @@ class ArrayMean(ArrayAgg):
 
 
 @public
+class ArrayMedian(ArrayAgg):
+    """Compute the median of the non-null elements of a numeric array."""
+
+    arg: Value[dt.Array[dt.Numeric]]
+
+    @attribute
+    def dtype(self) -> dt.DataType:
+        return dt.float64
+
+
+@public
 class ArrayAny(ArrayAgg):
     """Compute whether any array element is true."""
 
