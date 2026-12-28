@@ -1014,13 +1014,11 @@ def test_table_describe_large(con):
         param(
             (_.string_col.length() * 1).isin([1]),
             lambda df: (df.string_col.str.len() * 1).isin([1]),
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="isin_non_empty",
         ),
         param(
             (_.string_col.length() * 1).notin([1]),
             lambda df: ~(df.string_col.str.len() * 1).isin([1]),
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="notin_non_empty",
         ),
     ],
@@ -1043,7 +1041,6 @@ def test_isin_notin(backend, alltypes, df, ibis_op, pandas_op):
         param(
             (_.bigint_col + 1).isin(_.string_col.length() + 1),
             lambda df: df.bigint_col.add(1).isin(df.string_col.str.len().add(1)),
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="isin_expr",
         ),
         param(
@@ -1054,7 +1051,6 @@ def test_isin_notin(backend, alltypes, df, ibis_op, pandas_op):
         param(
             (_.bigint_col + 1).notin(_.string_col.length() + 1),
             lambda df: ~(df.bigint_col.add(1)).isin(df.string_col.str.len().add(1)),
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="notin_expr",
         ),
     ],

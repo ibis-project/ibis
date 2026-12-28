@@ -755,7 +755,6 @@ def test_integer_to_interval_timestamp(
 )
 @pytest.mark.notimpl(["druid"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_integer_to_interval_date(backend, con, alltypes, df, unit):
     interval = alltypes.int_col.as_interval(unit)
     month = alltypes.date_string_col[:2]

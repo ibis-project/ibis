@@ -248,6 +248,29 @@ def test_sql_accepts_day_functions(con, name, date, expected):
     assert t.execute()["v"].tolist() == [expected]
 
 
+@pytest.mark.parametrize(
+    ("sep", "expected"),
+    [
+        pytest.param(", ", ["x, y, z", "q", "", "p, r"], id="multi_char_sep"),
+        pytest.param(None, [None] * 4, id="null_sep"),
+    ],
+)
+def test_string_join_null_semantics(con, sep, expected):
+    # Db2 has no CONCAT_WS; the compiler reproduces its NULL handling.
+    t = ibis.memtable(
+        {
+            "k": [1, 2, 3, 4],
+            "a": ["x", None, None, "p"],
+            "b": ["y", "q", None, None],
+            "c": ["z", None, None, "r"],
+        },
+        schema={"k": "int64", "a": "string", "b": "string", "c": "string"},
+    )
+    sep = ibis.literal(sep, type="string")
+    expr = t.select("k", v=sep.join([t.a, t.b, t.c])).order_by("k")
+    assert con.to_pyarrow(expr)["v"].to_pylist() == expected
+
+
 def test_casts_between_numbers_and_timestamps(con):
     floats = ibis.memtable(
         {"k": [1, 2, 3, 4], "v": [1.5, -0.5, 0.0, None]},
