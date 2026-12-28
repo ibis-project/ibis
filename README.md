@@ -146,6 +146,7 @@ Ibis supports more than 20 backends:
 - [BigQuery](https://ibis-project.org/backends/bigquery/)
 - [ClickHouse](https://ibis-project.org/backends/clickhouse/)
 - [Databricks](https://ibis-project.org/backends/databricks/)
+- [Db2](https://ibis-project.org/backends/db2/)
 - [DuckDB](https://ibis-project.org/backends/duckdb/)
 - [Exasol](https://ibis-project.org/backends/exasol)
 - [Materialize](https://ibis-project.org/backends/materialize/)
