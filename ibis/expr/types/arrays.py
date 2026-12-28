@@ -1373,6 +1373,20 @@ class ArrayValue(Value):
         """
         return ops.ArrayMean(self).to_expr()
 
+    def medians(self) -> ir.FloatingValue:
+        """Return the median of each array, ignoring null elements.
+
+        Empty arrays and arrays without non-null values yield null.
+        For an even number of values, average the middle two.
+
+        Examples
+        --------
+        >>> import ibis
+        >>> ibis.array([1, 4, 2, 3]).medians().execute()
+        2.5
+        """
+        return ops.ArrayMedian(self).to_expr()
+
 
 @public
 class ArrayScalar(Scalar, ArrayValue):
