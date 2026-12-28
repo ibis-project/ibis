@@ -6,6 +6,7 @@ import uuid
 
 import pandas as pd
 import pytest
+import sqlglot as sg
 
 import ibis
 import ibis.common.exceptions as com
@@ -219,6 +220,20 @@ def test_casts_between_numbers_and_booleans(con):
     assert [x if x is None else float(x) for x in result["d"]] == [1.0, 0.0, None]
 
 
+def test_sql_accepts_special_registers(con):
+    t = con.sql(
+        "SELECT CURRENT DATE AS d, CURRENT TIMESTAMP AS ts FROM SYSIBM.SYSDUMMY1"
+    )
+    assert t.schema() == ibis.schema({"D": "!date", "TS": "!timestamp(6)"})
+    assert len(t.execute()) == 1
+
+    registers = ("TIME", "SCHEMA", "USER", "SERVER", "TIMEZONE", "PATH")
+    columns = ", ".join(f"CURRENT {r} AS r_{r.lower()}" for r in registers)
+    result = con.sql(f"SELECT {columns} FROM SYSIBM.SYSDUMMY1").execute()
+    assert len(result) == 1
+    assert result["R_SCHEMA"].iloc[0].rstrip() == con.current_database
+
+
 def test_cast_timestamp_to_string(con):
     t = ibis.memtable(
         {
@@ -283,6 +298,106 @@ def test_random_outside_a_window_key_still_compiles(expr):
 def test_select_without_from_uses_sysdummy():
     expr = ibis.literal(1).name("x").as_table()
     assert "FROM SYSIBM.SYSDUMMY1" in ibis.to_sql(expr, dialect="db2")
+
+
+@pytest.mark.parametrize(
+    ("sql", "dialect", "expected"),
+    [
+        pytest.param(
+            "SELECT SUBSTR(CAST('abc' AS VARCHAR(10)), 2, 4) AS \"r\" "
+            "FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["bc  "]],
+            id="substr_pads_with_blanks",
+        ),
+        pytest.param(
+            "SELECT LOCATE('c', 'äbc', 1, OCTETS) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[4]],
+            id="locate_keeps_string_unit",
+        ),
+        pytest.param(
+            "SELECT INSTR('äbc', 'c') AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[4]],
+            id="instr_counts_bytes",
+        ),
+        pytest.param(
+            "SELECT CAST('x' AS CLOB) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["x"]],
+            id="cast_as_clob",
+        ),
+        pytest.param(
+            "SELECT CAST('äöü' AS NVARCHAR(3)) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["äöü"]],
+            id="cast_as_nvarchar",
+        ),
+        pytest.param(
+            "SELECT 'match' AS \"r\" FROM SYSIBM.SYSDUMMY1 "
+            "WHERE REGEXP_LIKE('ABC', 'a', 'i')",
+            None,
+            [["match"]],
+            id="regexp_like_keeps_flags",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN STDDEV(v) < 1.2 THEN 'population' ELSE 'sample' END "
+            'AS "r" FROM (VALUES (1), (2), (3), (4)) AS t(v)',
+            None,
+            [["population"]],
+            id="stddev_is_population",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN VARIANCE(v) < 1.4 THEN 'population' ELSE 'sample' END "
+            'AS "r" FROM (VALUES (1), (2), (3), (4)) AS t(v)',
+            None,
+            [["population"]],
+            id="variance_is_population",
+        ),
+        pytest.param(
+            'SELECT RTRIM(CHAR(123)) AS "r" FROM SYSIBM.SYSDUMMY1',
+            None,
+            [["123"]],
+            id="char_of_number",
+        ),
+        pytest.param(
+            "SELECT INSERT('abcdef', 2, 3, 'X') AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["aXef"]],
+            id="insert_replaces_text",
+        ),
+        pytest.param(
+            "SELECT LAST_DAY(DATE('2024-02-10')) AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[datetime.datetime(2024, 2, 29)]],
+            id="last_day_keeps_name",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN TO_NUMBER('0.1') + TO_NUMBER('0.2') = 0.3 "
+            "THEN 'exact' ELSE 'float' END AS \"r\" FROM SYSIBM.SYSDUMMY1",
+            None,
+            [["exact"]],
+            id="to_number_is_decimal",
+        ),
+        pytest.param(
+            "SELECT DATE('2024-01-31') + 1 MONTH FROM SYSIBM.SYSDUMMY1",
+            None,
+            [[datetime.datetime(2024, 2, 29)]],
+            id="labeled_duration",
+        ),
+        pytest.param(
+            "SELECT DISTINCT ON (a) a, b "
+            "FROM (VALUES (1, 2), (1, 3), (2, 4)) AS t(a, b) ORDER BY a, b",
+            "duckdb",
+            [[1, 2], [2, 4]],
+            id="distinct_on_from_duckdb",
+        ),
+    ],
+)
+def test_sql_keeps_meaning(con, sql, dialect, expected):
+    rows = con.sql(sql, dialect=dialect).execute().values.tolist()
+    assert sorted(rows) == sorted(expected)
 
 
 @pytest.mark.parametrize(
@@ -458,6 +573,48 @@ def test_ratio_window_functions_return_every_row(con, func, expected):
     assert result["r"].tolist() == pytest.approx(
         [expected(k, n) for k in range(1, n + 1)]
     )
+
+
+_T = ibis.table({"a": "int64", "b": "int64", "x": "float64", "s": "string"})
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        pytest.param(_T.a ^ _T.b, id="xor"),
+        pytest.param(_T.x.log10(), id="log10"),
+        pytest.param(ibis.uuid(), id="uuid"),
+        pytest.param(_T.s.strip(), id="strip"),
+        pytest.param(_T.s.length(), id="length"),
+        pytest.param(_T.s.substr(1), id="substr_start"),
+        pytest.param(_T.s.capitalize(), id="capitalize"),
+        pytest.param(
+            ibis.table({"ts": "timestamp"}).ts + ibis.interval(days=1), id="interval"
+        ),
+    ],
+)
+def test_compiled_sql_round_trips(con, expr):
+    sql = con.compile(expr.name("v").as_table())
+    assert sg.parse_one(sql, read="db2").sql(dialect="db2") == sql
+
+
+def test_insert_overwrite_keeps_values(con, temp_table, temp_table2):
+    ts = datetime.datetime(2024, 1, 2, 3, 4, 5)
+    t = con.create_table(
+        temp_table,
+        pd.DataFrame({"a": [5], "b": [3], "x": [100.0], "s": [" äbc"], "ts": [ts]}),
+    )
+    expr = t.select(
+        xor=t.a ^ t.b,
+        log10=t.x.log10(),
+        strip=t.s.strip(),
+        substr=t.s.substr(2),
+        next_day=t.ts + ibis.interval(days=1),
+    )
+    con.create_table(temp_table2, expr.limit(0))
+    con.insert(temp_table2, expr, overwrite=True)
+    result = con.table(temp_table2).execute().iloc[0].tolist()
+    assert result == [6, 2.0, "äbc", "bc", pd.Timestamp(2024, 1, 3, 3, 4, 5)]
 
 
 def test_boolean_reductions(con):

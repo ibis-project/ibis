@@ -22,6 +22,7 @@ from sqlglot.dialects import (
 from sqlglot.dialects import ClickHouse as _ClickHouse
 from sqlglot.dialects.dialect import no_ilike_sql, rename_func
 from sqlglot.helper import find_new_name, seq_get
+from sqlglot.tokens import TokenType
 
 from ibis.backends.sql.compilers._compat import FROM_ARG
 
@@ -79,6 +80,11 @@ def _db2_add_sysdummy(expression: sge.Expr) -> sge.Expr:
             ),
         )
     return expression
+
+
+_DB2_DURATION_UNITS = frozenset(
+    {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND"}
+)
 
 
 class Db2(Postgres):
@@ -176,6 +182,83 @@ class Db2(Postgres):
                     ],
                 )
             return super().cte_sql(expression)
+
+    class Tokenizer(Postgres.Tokenizer):
+        KEYWORDS = {
+            **Postgres.Tokenizer.KEYWORDS,
+            # Db2 special registers are two words; Postgres reads the second word
+            # as an alias. The others pass through as written.
+            "CURRENT DATE": TokenType.CURRENT_DATE,
+            "CURRENT TIMESTAMP": TokenType.CURRENT_TIMESTAMP,
+            **dict.fromkeys(
+                (
+                    "CURRENT PATH",
+                    "CURRENT SCHEMA",
+                    "CURRENT SERVER",
+                    "CURRENT TIME",
+                    "CURRENT TIMEZONE",
+                    "CURRENT USER",
+                ),
+                TokenType.VAR,
+            ),
+        }
+
+    class Parser(Postgres.Parser):
+        # `^` is XOR in Db2; sqlglot would parse it as POWER
+        EXPONENT = {}
+
+        FUNCTIONS = {
+            **Postgres.Parser.FUNCTIONS,
+            # sqlglot rewrites these into functions that Db2 doesn't have or
+            # that give different results there
+            **{
+                name: (
+                    lambda args, name=name: sge.Anonymous(this=name, expressions=args)
+                )
+                for name in (
+                    "CHAR",
+                    "CHARACTER_LENGTH",
+                    "GENERATE_UUID",
+                    "INSERT",
+                    "INSTR",
+                    "LAST_DAY",
+                    "LOCATE",
+                    "LOG10",
+                    "LTRIM",
+                    "RTRIM",
+                    "STDDEV",
+                    "SUBSTR",
+                    "TO_NUMBER",
+                    "VARIANCE",
+                )
+            },
+        }
+
+        # sqlglot parses CHAR() as CHR(); Db2's CHAR() converts to text
+        FUNCTION_PARSERS = {
+            k: v for k, v in Postgres.Parser.FUNCTION_PARSERS.items() if k != "CHAR"
+        }
+
+        def _parse_unary(self):
+            # Db2 labeled durations (ts + (1) DAY): Postgres reads the unit as an alias
+            after_sign = self._prev is not None and self._prev.token_type in (
+                TokenType.PLUS,
+                TokenType.DASH,
+            )
+            this = super()._parse_unary()
+            unit = self._curr
+            if (
+                after_sign
+                and this is not None
+                and unit is not None
+                and unit.token_type == TokenType.VAR
+                and unit.text.upper().removesuffix("S") in _DB2_DURATION_UNITS
+            ):
+                self._advance()
+                if isinstance(this, sge.Paren):
+                    this = this.this
+                return sge.Interval(this=this, unit=sge.var(unit.text.upper()))
+            return this
 
 
 class Druid(Postgres):
