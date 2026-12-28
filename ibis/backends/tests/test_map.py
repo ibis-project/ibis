@@ -575,3 +575,13 @@ def test_map_contains_null(con):
     expr = ibis.map(["a"], ibis.literal([None], type="array<string>"))
     assert con.execute(expr.contains("a"))
     assert not con.execute(expr.contains("b"))
+
+
+def test_map_items_unnest(con):
+    if con.name not in ("duckdb", "pyspark"):
+        pytest.skip("Backend does not support this operation")
+
+    t = ibis.memtable({"m": [{"a": 1, "b": None}]}, schema={"m": "map<string, int64>"})
+    entries = t.select(entry=t.m.items().unnest())
+    result = entries.select(entries.entry.key, entries.entry.value).order_by("key")
+    assert con.to_pyarrow(result).to_pydict() == {"key": ["a", "b"], "value": [1, None]}
