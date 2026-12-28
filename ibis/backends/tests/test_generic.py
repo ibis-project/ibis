@@ -22,9 +22,12 @@ from ibis.backends.tests.errors import (
     ArrowInvalid,
     ArrowTypeError,
     ClickHouseDatabaseError,
+    ExaCommunicationError,
     ExaQueryError,
+    ExaRequestError,
     GoogleBadRequest,
     ImpalaHiveServer2Error,
+    MySQLDataError,
     MySQLProgrammingError,
     OracleDatabaseError,
     PolarsInvalidOperationError,
@@ -1344,14 +1347,24 @@ def test_memtable_construct_from_pyarrow_with_numeric_nulls(con):
     assert con.execute(t.f.sum()) == 4.0
 
 
-@pytest.mark.notimpl(
-    ["mssql", "druid", "exasol", "flink"],
-    raises=com.OperationNotDefinedError,
-    reason="no isnan operation",
+@pytest.mark.notyet(
+    ["druid", "materialize", "oracle", "pyspark", "singlestoredb"],
+    raises=AssertionError,
+    reason="the backend gets NaN as NULL",
 )
 @pytest.mark.notyet(
-    ["mysql", "singlestoredb"],
-    raises=(MySQLProgrammingError, NotImplementedError),
+    ["flink", "impala", "mssql", "mysql"],
+    raises=(
+        ImpalaHiveServer2Error,
+        MySQLDataError,
+        NotImplementedError,
+        PyODBCProgrammingError,
+    ),
+    reason="the backend rejects NaN",
+)
+@pytest.mark.notyet(
+    ["exasol"],
+    raises=(AssertionError, ExaCommunicationError, ExaRequestError),
     reason="no NaN values",
 )
 @pytest.mark.never(["sqlite"], raises=AssertionError, reason="stores NaN as NULL")
