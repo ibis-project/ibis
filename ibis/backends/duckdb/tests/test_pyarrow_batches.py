@@ -11,15 +11,16 @@ from packaging.version import parse as vparse
 from pytest import param
 
 import ibis
-import ibis.common.exceptions as exc
 import ibis.expr.datatypes as dt
 
 pa = pytest.importorskip("pyarrow")
 pd = pytest.importorskip("pandas")
 tm = pytest.importorskip("pandas.testing")
 
-# from 2.0, DuckDB itself raises when a query is run while a result is open
+# from 2.0, DuckDB raises when a query is run while a result is open
 DUCKDB_2 = vparse(duckdb.__version__) >= vparse("2")
+# pyarrow can't cast a reader before 16, and 16 can't cast every column
+PYARROW_17 = vparse(pa.__version__) >= vparse("17")
 
 
 @pytest.fixture
@@ -246,44 +247,60 @@ def test_arrow_c_stream_values(con, t, build, expected):
 
 
 @pytest.fixture
-def big(con):
-    return con.create_table("big", ibis.memtable({"x": range(10_000)}))
+def numbers(con):
+    return con.sql("SELECT range AS x FROM range(10000)")
 
 
 @pytest.mark.parametrize(
-    "query",
+    "build",
     [
-        param(lambda con, t: con.execute(t.count()), id="execute"),
-        param(lambda con, _: con.list_tables(), id="list-tables"),
-        param(lambda con, _: con.raw_sql("SELECT 1").fetchall(), id="raw-sql"),
-        param(lambda con, t: next(con.to_pyarrow_batches(t)), id="other-batches"),
+        # DuckDB's own reader is returned
+        param(lambda t: t, id="no-cast"),
+        # a running sum is a HUGEINT in DuckDB, so the reader is cast
+        param(
+            lambda t: t.select(x=t.x.cumsum(order_by=t.x)),
+            id="cast",
+            marks=pytest.mark.skipif(
+                not PYARROW_17, reason="older pyarrow can't cast a reader"
+            ),
+        ),
     ],
 )
-@pytest.mark.parametrize("batches_read", [0, 1])
-def test_query_while_reading(con, big, query, batches_read):
-    reader = con.to_pyarrow_batches(big, chunk_size=1000)
-    for _ in range(batches_read):
+def test_with_block_closes_reader(con, numbers, build):
+    with con.to_pyarrow_batches(build(numbers), chunk_size=1000) as reader:
         reader.read_next_batch()
 
-    # nothing blocks the query before the first read from 2.0, or the reader after
-    if DUCKDB_2 and batches_read:
-        with pytest.raises(duckdb.ResourceInUseException):
-            query(con, big)
-        assert sum(map(len, reader)) == 9_000
-    elif DUCKDB_2:
-        query(con, big)
-        assert sum(map(len, reader)) == 10_000
-    else:
-        query(con, big)
-        with pytest.raises(exc.IbisError, match="another query has run"):
-            list(reader)
+    # pyarrow 10 raises OSError
+    with pytest.raises((pa.ArrowInvalid, OSError)):
+        reader.read_next_batch()
+    # DuckDB's result is closed too, or from 2.0 this would raise
+    assert con.execute(numbers.x.max()) == 9999
 
 
-@pytest.mark.skipif(DUCKDB_2, reason="DuckDB raises when the query is run")
-def test_query_while_reading_the_only_batch(con, big):
-    rows = 0
-    for batch in con.to_pyarrow_batches(big):
-        con.execute(big.count())
-        rows += len(batch)
+def test_query_while_reading(con, numbers):
+    with con.to_pyarrow_batches(numbers, chunk_size=1000) as reader:
+        rows = reader.read_next_batch().num_rows
+
+        if DUCKDB_2:
+            with pytest.raises(duckdb.ResourceInUseException):
+                con.raw_sql("SELECT 1")
+        else:
+            con.raw_sql("SELECT 1")
+
+        rows += sum(batch.num_rows for batch in reader)
+
+    # a `with` block doesn't protect the result: before 2.0 it is cut short
+    assert rows == 10_000 if DUCKDB_2 else rows < 10_000
+
+
+def test_write_with_cursor_while_reading(con):
+    con.raw_sql("CREATE TABLE numbers AS SELECT range AS x FROM range(10000)")
+
+    with con.to_pyarrow_batches(con.table("numbers"), chunk_size=1000) as reader:
+        rows = reader.read_next_batch().num_rows
+        writer = ibis.duckdb.from_connection(con.con.cursor())
+        writer.insert("numbers", ibis.memtable({"x": [-1]}))
+        rows += sum(batch.num_rows for batch in reader)
 
     assert rows == 10_000
+    assert writer.table("numbers").count().execute() == 10_001
