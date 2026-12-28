@@ -720,7 +720,6 @@ def test_first_last_ordered(alltypes, method, filtered, include_null):
         ),
     ],
 )
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_first_last_ordered_in_mutate(alltypes, con, method, expected):
     # originally reported in https://github.com/ibis-project/ibis/issues/11656
     t = alltypes.select(
@@ -1818,7 +1817,6 @@ def test_grouped_case(backend, con):
 @pytest.mark.notyet(["risingwave"], raises=AssertionError, strict=False)
 @pytest.mark.notyet(["databricks"], raises=DatabricksServerOperationError)
 @pytest.mark.notyet(["athena"], raises=PyAthenaOperationalError)
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_group_concat_over_window(backend, con):
     # TODO: this test is flaky on risingwave and I DO NOT LIKE IT
     input_df = pd.DataFrame(

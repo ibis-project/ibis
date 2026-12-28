@@ -250,7 +250,6 @@ def test_many_subqueries(backend_name, snapshot):
 
 @pytest.mark.parametrize("backend_name", _get_backends_to_test())
 @pytest.mark.notimpl(["polars"], raises=ValueError, reason="not a SQL backend")
-@pytest.mark.notimpl(["db2"], raises=exc.OperationNotDefinedError)
 def test_mixed_qualified_and_unqualified_predicates(backend_name, snapshot):
     t = ibis.table({"x": "int64"}, name="t")
     expr = t.mutate(y=t.x.sum().over(ibis.window())).filter(

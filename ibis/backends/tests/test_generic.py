@@ -401,7 +401,6 @@ def test_filter(backend, alltypes, sorted_df, predicate_fn, expected_fn):
     reason="Flink engine does not support generic window clause with no order by",
 )
 # TODO(kszucs): this is not supported at the expression level
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_filter_with_window_op(backend, alltypes, sorted_df):
     table = alltypes
     window = ibis.window(group_by=table.id)
