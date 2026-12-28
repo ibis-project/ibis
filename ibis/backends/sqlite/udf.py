@@ -492,6 +492,33 @@ class _ibis_last_include_null(_ibis_first_last):
         self.value = value
 
 
+class _ibis_arg_reduction:
+    def __init__(self, is_better):
+        self.key = None
+        self.value = None
+        self.is_better: Callable[[Any, Any], bool] = is_better
+
+    def step(self, value, key):
+        if key is not None and (self.key is None or self.is_better(key, self.key)):
+            self.key = key
+            self.value = value
+
+    def finalize(self):
+        return self.value
+
+
+@udaf
+class _ibis_arg_min(_ibis_arg_reduction):
+    def __init__(self):
+        super().__init__(operator.lt)
+
+
+@udaf
+class _ibis_arg_max(_ibis_arg_reduction):
+    def __init__(self):
+        super().__init__(operator.gt)
+
+
 def register_all(con):
     """Register all udf and udaf with the connection.
 

@@ -215,14 +215,13 @@ class SQLiteCompiler(SQLGlotCompiler):
         return 1.0 / self.f.tan(arg)
 
     def visit_ArgMin(self, *args, **kwargs):
-        return self._visit_arg_reduction("min", *args, **kwargs)
+        return self._visit_arg_reduction("_ibis_arg_min", *args, **kwargs)
 
     def visit_ArgMax(self, *args, **kwargs):
-        return self._visit_arg_reduction("max", *args, **kwargs)
+        return self._visit_arg_reduction("_ibis_arg_max", *args, **kwargs)
 
     def _visit_arg_reduction(self, func, op, *, arg, key, where):
-        agg = self.agg[func](key, where=where)
-        return self.f.anon.json_extract(self.f.json_array(arg, agg), "$[0]")
+        return self.agg[func](arg, key, where=where)
 
     def visit_UnwrapJSONString(self, op, *, arg):
         return self.if_(
