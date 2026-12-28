@@ -89,6 +89,13 @@ def test_zip_keeps_values(mem):
     assert result == [[{"f1": 1, "f2": "a"}, {"f1": 2, "f2": "b"}]]
 
 
+def test_empty_array_of_structs_with_uuid(mem):
+    # pyarrow can't combine zero chunks of a struct that holds its UUID type
+    uuid = "00000000-0000-0000-0000-000000000001"
+    expr = mem.sql(f"SELECT [tuple(toUUID('{uuid}'), 1)] AS a WHERE 0")
+    assert mem.to_pyarrow(expr).num_rows == 0
+
+
 TS = ibis.literal(datetime.datetime(2026, 7, 22, 1, 2, 3))
 
 

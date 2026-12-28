@@ -154,13 +154,10 @@ class ChdbArrowConverter(PyArrowData):
             return column
 
         n = len(column)
-        # dt.null and all-null columns: chDB may return them as binary/other,
-        # which Arrow won't cast; rebuild directly as nulls of the target type.
-        if (
-            dtype.is_null()
-            or pa.types.is_null(pa_type)
-            or (n and column.null_count == n)
-        ):
+        # dt.null, empty and all-null columns: chDB may return them as
+        # binary/other, which Arrow won't cast, and pyarrow can't combine zero
+        # chunks of some types; rebuild directly as nulls of the target type.
+        if dtype.is_null() or pa.types.is_null(pa_type) or column.null_count == n:
             return pa.nulls(n, type=pa_type)
 
         # scale-less DateTime arrives as uint32 seconds; uint32->timestamp is
