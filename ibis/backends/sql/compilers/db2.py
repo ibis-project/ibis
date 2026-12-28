@@ -104,21 +104,15 @@ class Db2Compiler(SQLGlotCompiler):
         ops.Hash,
         ops.HashBytes,
         # not yet implemented
-        ops.DateDelta,
-        ops.DateDiff,
-        ops.DateTruncate,
-        ops.DayOfWeekIndex,
-        ops.DayOfWeekName,
-        ops.ExtractSecond,
-        ops.TimeDiff,
-        ops.TimestampDelta,
-        ops.TimestampDiff,
-        ops.TimestampTruncate,
         ops.WindowFunction,
     )
 
     SIMPLE_OPS = {
         ops.ApproxMedian: "median",
+        ops.DateDiff: "days_between",
+        ops.DayOfWeekName: "dayname",
+        # EXTRACT(SECOND ...) includes fractional seconds.
+        ops.ExtractSecond: "second",
         ops.RegexReplace: "regexp_replace",
     }
 
@@ -423,6 +417,81 @@ class Db2Compiler(SQLGlotCompiler):
         if factor != 1:
             arg = arg * factor
         return sge.Interval(this=arg, unit=self.v[label])
+
+    # `a - b` on Db2 dates, timestamps and times is a packed-decimal duration
+    # (YYYYMMDD...), not a count of days or seconds.
+    def visit_TimestampDiff(self, op, *, left, right):
+        # SECONDS_BETWEEN truncates toward zero; floor the exact difference so
+        # negative fractions round the same way as the other backends.
+        days = self.cast(self.f.days(left), dt.int64) - self.f.days(right)
+        secs = self.f.midnight_seconds(left) - self.f.midnight_seconds(right)
+        frac = (
+            self.f.microsecond(left) - self.f.microsecond(right)
+        ) / sge.Literal.number("1000000.0")
+        return days * 86400 + self.cast(self.f.floor(secs + frac), dt.int64)
+
+    def visit_TimeDiff(self, op, *, left, right):
+        return self.f.midnight_seconds(left) - self.f.midnight_seconds(right)
+
+    def visit_TimestampDelta(self, op, *, part, left, right):
+        # Count the unit boundaries crossed: truncate both sides to the unit,
+        # then take the exact difference. `*_BETWEEN` alone would count whole
+        # elapsed units instead.
+        if not isinstance(part, sge.Literal):
+            raise com.UnsupportedOperationError(
+                "Only literal `part` values are supported for delta"
+            )
+        between, fmt = {
+            "year": ("YEARS_BETWEEN", "YEAR"),
+            "month": ("MONTHS_BETWEEN", "MM"),
+            "week": ("WEEKS_BETWEEN", "IW"),
+            "day": ("DAYS_BETWEEN", "DD"),
+            "hour": ("HOURS_BETWEEN", "HH"),
+            "minute": ("MINUTES_BETWEEN", "MI"),
+            "second": ("SECONDS_BETWEEN", "SS"),
+        }.get(part.this, (None, None))
+        if between is None or (
+            isinstance(op, ops.DateDelta) and fmt in ("HH", "MI", "SS")
+        ):
+            raise com.UnsupportedOperationError(
+                f"Unsupported delta part {part.this!r} for {op.left.dtype}"
+            )
+        return self.cast(
+            self.f[between](self.f.trunc(left, fmt), self.f.trunc(right, fmt)),
+            dt.int64,
+        )
+
+    visit_DateDelta = visit_TimestampDelta
+
+    def visit_DateTruncate(self, op, *, arg, unit):
+        trunc_unit_mapping = {
+            "Y": "YEAR",
+            "Q": "Q",
+            "M": "MM",
+            "W": "IW",  # ISO week, starts on Monday ('W' and 'DAY' do not)
+            "D": "DD",  # 'DAY' and 'D' truncate to the start of the week
+            "h": "HH",
+            "m": "MI",
+            "s": "SS",
+        }
+        subsecond_mapping = {"ms": "FF3", "us": "FF6"}
+
+        if (fmt := subsecond_mapping.get(unit.short)) is not None:
+            # TRUNC cannot truncate below a second; round-trip through a format.
+            pattern = sge.Literal.string(f"YYYY-MM-DD HH24:MI:SS.{fmt}")
+            return self.f.anon.timestamp_format(
+                self.f.anon.varchar_format(arg, pattern), pattern
+            )
+
+        if (mapped := trunc_unit_mapping.get(unit.short)) is None:
+            raise com.UnsupportedOperationError(f"Unsupported truncate unit {unit}")
+        return self.f.anon.trunc(arg, mapped)
+
+    visit_TimestampTruncate = visit_DateTruncate
+
+    def visit_DayOfWeekIndex(self, op, *, arg):
+        # DAYOFWEEK is 1=Sunday..7=Saturday; Ibis wants 0=Monday..6=Sunday.
+        return sge.Mod(this=self.f.anon.dayofweek(arg) + 5, expression=sge.convert(7))
 
     def visit_RandomUUID(self, op):
         # Db2 12.1 adds GENERATE_UUID; it returns an uppercase CHAR(36), Ibis uses
