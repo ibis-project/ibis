@@ -1555,6 +1555,11 @@ def execute_array_agg(op, **kw):
     return pl.when(no_nulls.list.len() == 0).then(None).otherwise(no_nulls.list.sum())
 
 
+@translate.register(ops.ArrayMedian)
+def execute_array_median(op, **kw):
+    return translate(op.arg, **kw).list.median().cast(pl.Float64)
+
+
 @translate.register(ops.ArrayMean)
 def execute_array_mean(op, **kw):
     return translate(op.arg, **kw).list.mean()
