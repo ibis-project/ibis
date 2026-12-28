@@ -163,6 +163,10 @@ class Backend(SQLBackend, CanCreateDatabase, UrlFromPath, NoExampleLoader):
             target = table_ref
 
         if location is None:
+            if not self._s3_staging_dir:
+                raise com.IbisError(
+                    "Specify a table location or configure s3_staging_dir"
+                )
             location = f"{self._s3_staging_dir}/{name}"
 
         property_list = []
@@ -291,6 +295,9 @@ class Backend(SQLBackend, CanCreateDatabase, UrlFromPath, NoExampleLoader):
 
     @contextlib.contextmanager
     def _safe_raw_sql(self, query, *args, unload: bool = True, **kwargs):
+        # UNLOAD writes files to S3 even when Athena manages query results.
+        if not getattr(self, "_s3_staging_dir", True):
+            unload = False
         with contextlib.suppress(AttributeError):
             query = query.sql(self.dialect)
         try:
@@ -333,7 +340,7 @@ class Backend(SQLBackend, CanCreateDatabase, UrlFromPath, NoExampleLoader):
     def do_connect(
         self,
         *,
-        s3_staging_dir: str,
+        s3_staging_dir: str | None = None,
         cursor_class: type[Cursor] = ArrowCursor,
         memtable_volume: str | None = None,
         schema_name: str = "default",
@@ -365,7 +372,10 @@ class Backend(SQLBackend, CanCreateDatabase, UrlFromPath, NoExampleLoader):
             memtable_volume = (
                 f"{getpass.getuser()}-py={short_version}-pid={os.getpid()}"
             )
-        self._s3_staging_dir = s3_staging_dir.removesuffix("/")
+        self._s3_staging_dir = (s3_staging_dir or "").removesuffix("/")
+        if not self._s3_staging_dir:
+            self._post_connect(memtable_volume=memtable_volume)
+            return
         self._memtable_volume = memtable_volume
         self._memtable_catalog = self.current_catalog
         self._memtable_database = self.current_database
@@ -414,6 +424,8 @@ class Backend(SQLBackend, CanCreateDatabase, UrlFromPath, NoExampleLoader):
         name = op.name
         schema = op.schema
 
+        if not self._s3_staging_dir:
+            raise com.IbisError("Athena memtables require s3_staging_dir")
         upstream_path = f"{self._memtable_volume_path}/{name}"
         sql = sge.Create(
             kind="TABLE",
