@@ -434,15 +434,49 @@ class PySparkCompiler(SQLGlotCompiler):
         return self.if_(self.f.array_length(arg) > 0, self.f.concat_ws(sep, arg), NULL)
 
     def visit_ArrayCollect(self, op, *, arg, where, order_by, include_null, distinct):
-        if include_null:
-            raise com.UnsupportedOperationError(
-                "`include_null=True` is not supported by the pyspark backend"
-            )
-        if where:
+        # Spark drops null inputs. Wrap selected nulls, but keep excluded
+        # rows null so they never enter the aggregate.
+        if order_by or include_null:
+            fields = [arg.as_("value", quoted=self.quoted)]
+            fields.extend(key.this.as_(f"k{i}") for i, key in enumerate(order_by))
+            if not include_null:
+                valid = sg.not_(arg.is_(NULL))
+                where = valid if where is None else sg.and_(where, valid)
+            arg = self.f.struct(*fields)
+        if where is not None:
             arg = self.if_(where, arg, NULL)
         if distinct:
             arg = sge.Distinct(expressions=[arg])
-        return self.agg.array_agg(arg, order_by=order_by)
+        result = self.agg.array_agg(arg)
+        if order_by:
+            # Sort after aggregation because Spark's collect_list has no
+            # ORDER BY clause. Equal keys fall through to the next key.
+            cmp = sge.Case()
+            for i, key in enumerate(order_by):
+                left = sg.column(f"k{i}", table="l")
+                right = sg.column(f"k{i}", table="r")
+                null_rank = -1 if key.args["nulls_first"] else 1
+                rank = 1 if key.args["desc"] else -1
+                cmp = (
+                    cmp.when(
+                        sg.and_(left.is_(NULL), sg.not_(right.is_(NULL))), null_rank
+                    )
+                    .when(sg.and_(right.is_(NULL), sg.not_(left.is_(NULL))), -null_rank)
+                    .when(left < right, rank)
+                    .when(left > right, -rank)
+                )
+            comparator = sge.Lambda(
+                this=cmp.else_(0),
+                expressions=[sg.to_identifier("l"), sg.to_identifier("r")],
+            )
+            result = self.f.array_sort(result, comparator)
+        if order_by or include_null:
+            extract = sge.Lambda(
+                this=sg.column("value", table="item"),
+                expressions=[sg.to_identifier("item")],
+            )
+            return self.f.transform(result, extract)
+        return result
 
     def visit_Strip(self, op, *, arg):
         return self.f.trim(arg, self.f.concat(string.whitespace[:-2], VT, FF))
