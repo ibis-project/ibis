@@ -1434,12 +1434,12 @@ def gen_test_collect_marks(distinct, filtered, ordered, include_null):
         yield pytest.mark.notimpl(["datafusion"], raises=com.UnsupportedOperationError)
     if ordered:
         yield pytest.mark.notimpl(
-            ["clickhouse", "pyspark", "flink", "databricks"],
+            ["clickhouse", "flink"],
             raises=com.UnsupportedOperationError,
         )
     if include_null:
         yield pytest.mark.notimpl(
-            ["clickhouse", "pyspark", "snowflake", "databricks"],
+            ["clickhouse", "snowflake"],
             raises=com.UnsupportedOperationError,
         )
 
