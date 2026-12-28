@@ -460,6 +460,72 @@ def test_create_drop_view(ddl_con, temp_view):
     assert set(t_expr.schema().names) == set(v_expr.schema().names)
 
 
+@pytest.mark.parametrize(
+    "include_catalog",
+    [
+        param(
+            False,
+            id="db",
+            marks=[
+                pytest.mark.notimpl(
+                    ["clickhouse", "flink", "impala"],
+                    reason="create_view does not parse database tuples via _to_sqlglot_table",
+                ),
+                pytest.mark.notyet(
+                    ["pyspark"],
+                    reason="Spark SQL temporary views do not support database qualification",
+                ),
+            ],
+        ),
+        param(
+            True,
+            id="catalog_and_db",
+            marks=[
+                pytest.mark.notimpl(
+                    ["flink"],
+                    reason="create_view does not parse catalog.database via _to_sqlglot_table",
+                ),
+                pytest.mark.notyet(
+                    ["pyspark"],
+                    reason="Spark SQL temporary views do not support catalog.database qualification",
+                ),
+            ],
+        ),
+    ],
+)
+def test_create_drop_view_database(con_create_database, alltypes, include_catalog):
+    con = con_create_database
+    expr = alltypes.limit(1)
+
+    with create_and_destroy_db(con) as dbname:
+        if include_catalog:
+            if (catalog := getattr(con, "current_catalog", None)) is None:
+                pytest.skip(f"{con.name} backend does not support catalogs")
+            forms = [f"{catalog}.{dbname}", (catalog, dbname)]
+        else:
+            forms = [dbname, (dbname,)]
+
+        for create_db, read_db, drop_db in (
+            (forms[0], forms[1], forms[1]),
+            (forms[1], forms[0], forms[0]),
+        ):
+            view_name = gen_name("view")
+            created = con.create_view(view_name, expr, database=create_db)
+            dropped = False
+            try:
+                assert set(created.schema().names) == set(expr.schema().names)
+                fetched = con.table(view_name, database=read_db)
+                assert set(fetched.schema().names) == set(expr.schema().names)
+                con.drop_view(view_name, database=drop_db)
+                dropped = True
+            finally:
+                if not dropped:
+                    con.drop_view(view_name, database=create_db, force=True)
+
+            with pytest.raises(com.TableNotFound):
+                con.table(view_name, database=read_db)
+
+
 @pytest.fixture
 def test_employee_schema() -> ibis.schema:
     return ibis.schema(
