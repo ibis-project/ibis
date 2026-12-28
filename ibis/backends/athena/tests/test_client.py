@@ -107,3 +107,13 @@ def test_simple_partitioned_by(con, partitioned_by):
         con.drop_table(name)
         # check that it no longer exists
         assert name not in con.list_tables()
+
+
+def test_managed_query_results(mock_connect):
+    con = ibis.athena.connect(work_group="managed")
+    assert mock_connect.call_args.kwargs["work_group"] == "managed"
+    assert mock_connect.call_args.kwargs["s3_staging_dir"] is None
+    with con._safe_raw_sql("SELECT 1"):
+        mock_connect.return_value.cursor.assert_called_with(unload=False)
+    with pytest.raises(ibis.common.exceptions.IbisError, match="s3_staging_dir"):
+        con._register_in_memory_table(ibis.memtable({"a": [1]}).op())
