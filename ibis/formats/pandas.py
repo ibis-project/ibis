@@ -185,7 +185,8 @@ class PandasData(DataMapper):
 
         if isinstance(s.dtype, gpd.array.GeometryDtype):
             return gpd.GeoSeries(s)
-        return gpd.GeoSeries.from_wkb(s)
+        # Arrow extension types use `pd.NA` for null, which `from_wkb` rejects
+        return gpd.GeoSeries.from_wkb(s.astype(object).where(s.notna(), None))
 
     convert_Point = convert_LineString = convert_Polygon = convert_MultiLineString = (
         convert_MultiPoint

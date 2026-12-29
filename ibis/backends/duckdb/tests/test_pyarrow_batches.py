@@ -199,6 +199,17 @@ def test_batches_match_table_for_geometry(con):
     assert_batches_match_table(con, ibis.memtable({"x": [1]}).select(r=expr))
 
 
+def test_pandas_batches_with_null_geometry(con):
+    pytest.importorskip("geopandas")
+    con.load_extension("spatial")
+    t = con.sql("SELECT st_point(1, 2) AS g UNION ALL SELECT NULL")
+
+    g = pd.concat(con.to_pandas_batches(t), ignore_index=True).g
+
+    assert g.isna().sum() == 1
+    assert g.dropna().iloc[0].wkt == "POINT (1 2)"
+
+
 def test_every_batch_is_cast(con):
     t = ibis.memtable({"x": range(10_000)})
     expr = t.select(n=t.x.cast("string").length())
