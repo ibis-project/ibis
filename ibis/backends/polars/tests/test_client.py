@@ -30,6 +30,14 @@ def test_cannot_run_sql_after_drop(con):
         con.sql(sql)
 
 
+@pytest.mark.parametrize("dtype", [pl.Datetime("ns"), pl.Time])
+def test_extract_nanosecond(dtype):
+    frame = pl.DataFrame({"ts": [1_123_456_789, None]}).cast({"ts": dtype})
+    t = ibis.polars.connect({"events": frame}).table("events")
+    result = t.select(ns=t.ts.nanosecond()).to_polars()
+    assert result["ns"].to_list() == [123_456_789, None]
+
+
 def test_array_flatten(con):
     data = {"id": range(3), "happy": [[["abc"]], [["bcd"]], [["def"]]]}
     t = ibis.memtable(data)
