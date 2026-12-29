@@ -81,6 +81,15 @@ def test_null_dtype():
     assert df.a.tolist() == [None, None]
 
 
+def test_map_get_default_only_for_missing_keys():
+    con = ibis.duckdb.connect()
+    mapping = ibis.literal({"a": None, "b": 7}, type="map<string, int64>")
+
+    assert con.to_pyarrow(mapping.get("a", 42)).as_py() is None
+    assert con.execute(mapping.get("b", 42)) == 7
+    assert con.execute(mapping.get("c", 42)) == 42
+
+
 def test_parse_quoted_struct_field():
     assert DuckDBType.from_string('STRUCT("a" INTEGER, "a b c" INTEGER)') == dt.Struct(
         {"a": dt.int32, "a b c": dt.int32}

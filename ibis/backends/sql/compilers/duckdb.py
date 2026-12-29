@@ -277,15 +277,12 @@ class DuckDBCompiler(SQLGlotCompiler):
         )
 
     def visit_MapGet(self, op, *, arg, key, default):
+        # element_at returns [] for a missing key and [NULL] for a stored NULL.
+        matches = self.if_(key.is_(NULL), NULL, self.f.element_at(arg, key))
         return self.if_(
             arg.is_(NULL),
             NULL,
-            self.f.ifnull(
-                self.f.list_extract(
-                    self.if_(key.is_(NULL), NULL, self.f.element_at(arg, key)), 1
-                ),
-                default,
-            ),
+            self.if_(self.f.len(matches) > 0, self.f.list_extract(matches, 1), default),
         )
 
     def visit_MapContains(self, op, *, arg, key):
