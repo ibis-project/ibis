@@ -1132,6 +1132,7 @@ _date_methods = {
     ops.ExtractMinute: "minute",
     ops.ExtractSecond: "second",
     ops.ExtractMicrosecond: "microsecond",
+    ops.ExtractNanosecond: "nanosecond",
     ops.ExtractMillisecond: "millisecond",
 }
 
