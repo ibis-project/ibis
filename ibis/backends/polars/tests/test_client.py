@@ -82,3 +82,14 @@ def test_compile_with_memtable(con):
     t = ibis.memtable({"a": [1, 2, 3], "b": [4, 5, 6]})
     result = con.compile(t)
     assert isinstance(result, pl.LazyFrame)
+
+
+@pytest.mark.parametrize("glob", [False, True])
+def test_read_parquet_native_options(tmp_path, glob):
+    paths = [tmp_path / f"{i}.parquet" for i in range(2)]
+    for i, path in enumerate(paths):
+        pl.DataFrame({"x": [i]}).write_parquet(path)
+
+    source = [tmp_path / "*.parquet"] if glob else paths
+    t = ibis.polars.connect().read_parquet(source, row_index_name="row_id")
+    assert t.to_polars().to_dict(as_series=False) == {"row_id": [0, 1], "x": [0, 1]}
