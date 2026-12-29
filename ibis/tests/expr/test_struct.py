@@ -104,3 +104,27 @@ def test_nested_lift():
     )
     expr = t.a.b.lift()
     assert expr.schema() == ibis.schema({"x": "int", "y": "int"})
+
+
+def test_struct_explicit_type_with_expressions():
+    t = ibis.table({"x": "int32"})
+    target = ibis.dtype("!struct<x: int64, y: float64>")
+    result = ibis.struct({"y": 2, "x": t.x}, type=target)
+    assert result.type() == target
+    assert isinstance(result, ir.StructColumn)
+    assert result.op().arg.names == ("x", "y")
+
+
+def test_struct_typed_scalar():
+    result = ibis.struct({"x": ibis.literal(1)}, type="!struct<x: int64>")
+    assert result.type() == ibis.dtype("!struct<x: int64>")
+
+
+def test_struct_expression_missing_key():
+    with pytest.raises(TypeError, match="missing keys"):
+        ibis.struct({"x": ibis.literal(1)}, type="struct<y: int64>")
+
+
+def test_struct_expression_invalid_type():
+    with pytest.raises(TypeError, match="Expected a struct type"):
+        ibis.struct({"x": ibis.literal(1)}, type="int64")
