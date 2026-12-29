@@ -1409,6 +1409,9 @@ class Backend(
         Don't run another query on the same connection while reading. Before
         DuckDB 2.0 that silently truncates the reader's results, and from 2.0
         the other query raises an error. A `with` block can't help with either.
+        Before 2.0 the query only runs at the first read. Other queries run before
+        then are safe, though the results include any writes they make, and
+        errors from your query are raised at that read.
         Passing the reader back to the same connection, e.g. with
         `con.con.register`, can hang. To write while reading, use a new cursor
         of the connection, or a separate connection. A cursor sees the same
@@ -1441,11 +1444,26 @@ class Backend(
 
         table_expr = expr.as_table()
         relation = self._to_duckdb_relation(table_expr, params=params, limit=limit)
-        if vparse(self.version) >= vparse("1.5"):
-            # DuckDB 1.5 deprecated `fetch_arrow_reader`
-            reader = relation.to_arrow_reader(chunk_size)
+
+        def fetch():
+            # DuckDB 1.5 deprecated `fetch_arrow_reader`. Using `self` here also
+            # keeps the connection open until a deferred read
+            if vparse(self.version) >= vparse("1.5"):
+                return relation.to_arrow_reader(chunk_size)
+            return relation.fetch_arrow_reader(chunk_size)
+
+        if vparse(self.version) >= vparse("2"):
+            # an open reader blocks other queries, and closing it ends the query
+            reader = fetch()
         else:
-            reader = relation.fetch_arrow_reader(chunk_size)
+            # another query silently empties DuckDB's reader, so don't make it
+            # until the first read
+            def batches():
+                yield from fetch()
+
+            # a false filter gives the reader's types without running the query
+            empty = relation.filter("false").to_arrow_table()
+            reader = pa.ipc.RecordBatchReader.from_batches(empty.schema, batches())
 
         # DuckDB's Arrow types don't always match the ibis schema, e.g. an
         # integer sum is a HUGEINT

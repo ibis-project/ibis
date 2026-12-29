@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -284,9 +285,11 @@ def test_with_block_closes_reader(con, numbers, build):
     with con.to_pyarrow_batches(build(numbers), chunk_size=1000) as reader:
         reader.read_next_batch()
 
-    # pyarrow 10 raises OSError
-    with pytest.raises((pa.ArrowInvalid, OSError)):
-        reader.read_next_batch()
+    # before 2.0, closing doesn't stop the reader, which blocks nothing
+    if DUCKDB_2:
+        # pyarrow 10 raises OSError
+        with pytest.raises((pa.ArrowInvalid, OSError)):
+            reader.read_next_batch()
     # DuckDB's result is closed too, or from 2.0 this would raise
     assert con.execute(numbers.x.max()) == 9999
 
@@ -305,6 +308,36 @@ def test_query_while_reading(con, numbers):
 
     # a `with` block doesn't protect the result: before 2.0 it is cut short
     assert rows == 10_000 if DUCKDB_2 else rows < 10_000
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        param(lambda t: t, id="no-cast"),
+        param(lambda t: t.select(x=t.x.cumsum(order_by=t.x)), id="cast"),
+    ],
+)
+def test_query_before_first_read(con, numbers, build):
+    reader = con.to_pyarrow_batches(build(numbers), chunk_size=1000)
+
+    if DUCKDB_2:
+        with pytest.raises(duckdb.ResourceInUseException):
+            con.raw_sql("SELECT 1")
+    else:
+        con.raw_sql("SELECT 1")
+
+    assert reader.read_all().num_rows == 10_000
+
+
+def test_reader_outlives_connection_object():
+    def make_reader():
+        con = ibis.duckdb.connect()
+        return con.to_pyarrow_batches(con.sql("SELECT range AS x FROM range(10000)"))
+
+    reader = make_reader()
+    gc.collect()
+
+    assert reader.read_all().num_rows == 10_000
 
 
 def test_write_with_cursor_while_reading(con):

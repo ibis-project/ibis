@@ -437,7 +437,7 @@ def test_pyarrow_batches_chunk_size(con):  # 10443
         assert len(next(batches)) == 800
 
     with pytest.raises(TypeError):
-        con.to_pyarrow_batches(t, chunk_size=-1)
+        con.to_pyarrow_batches(t, chunk_size=-1).read_next_batch()
 
 
 @pytest.mark.parametrize(
