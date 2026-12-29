@@ -193,6 +193,11 @@ class ExtractMicrosecond(ExtractTimeField):
 
 
 @public
+class ExtractNanosecond(ExtractTimeField):
+    """Extract the fractional second in nanoseconds from a time or timestamp."""
+
+
+@public
 class DayOfWeekIndex(Unary):
     """Extract the index of the day of the week from a date or timestamp."""
 
