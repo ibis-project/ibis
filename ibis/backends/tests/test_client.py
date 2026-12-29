@@ -1102,6 +1102,14 @@ def test_connect_url(url):
             id="dataframe",
         ),
         param(
+            pa.table({"a": pa.array([100], pa.int8())}),
+            lambda arg: ibis.memtable(arg, schema={"a": "int16"}).mutate(
+                b=lambda t: t.a + t.a
+            ),
+            pd.DataFrame({"a": [100], "b": [200]}).astype({"a": "int16", "b": "int32"}),
+            id="pyarrow_table_schema",
+        ),
+        param(
             [dict(a=1), dict(a=2)],
             ibis.memtable,
             pd.DataFrame({"a": [1, 2]}),
