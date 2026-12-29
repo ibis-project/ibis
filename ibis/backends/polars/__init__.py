@@ -137,6 +137,9 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
     ) -> ir.Table:
         """Register a CSV file as a table.
 
+        Encodings other than UTF-8 and lossy UTF-8 require eager loading
+        with Polars' `read_csv`.
+
         Parameters
         ----------
         path
@@ -160,14 +163,25 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         if len(source_list) == 1:
             source_list = source_list[0]
         table_name = table_name or gen_name("read_csv")
-        try:
-            table = pl.scan_csv(source_list, **kwargs)
-            # triggers a schema computation to handle compressed csv inference
-            # and raise a compute error
-            table.collect_schema()
-        except pl.exceptions.ComputeError:
-            # handles compressed csvs
-            table = pl.read_csv(source_list, **kwargs)
+        if kwargs.get("encoding", "utf8") not in ("utf8", "utf8-lossy"):
+            # Only the eager reader can decode other encodings.
+            if isinstance(source_list, list):
+                index = kwargs.pop("row_index_name", None)
+                offset = kwargs.pop("row_index_offset", 0)
+                table = pl.concat([pl.read_csv(path, **kwargs) for path in source_list])
+                if index is not None:
+                    table = table.with_row_index(index, offset=offset)
+                if (limit := kwargs.get("n_rows")) is not None:
+                    table = table.head(limit)
+            else:
+                table = pl.read_csv(source_list, **kwargs)
+        else:
+            try:
+                table = pl.scan_csv(source_list, **kwargs)
+                # Trigger schema inference to detect compressed CSVs.
+                table.collect_schema()
+            except pl.exceptions.ComputeError:
+                table = pl.read_csv(source_list, **kwargs)
 
         self._add_table(table_name, table)
         return self.table(table_name)
