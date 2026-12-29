@@ -328,6 +328,36 @@ class Aggregate(Relation):
         return Schema({k: v.dtype for k, v in self.values.items()})
 
 
+def _widen_strings(rel: Relation, other: Schema) -> Relation:
+    """Cast the string columns of `rel` whose length differs from `other`.
+
+    The length of a string has no effect on the end-user API, so it shouldn't
+    prevent set operations. Both sides are cast to the longer of the two.
+    """
+    # imported here because generic.py imports this module
+    from ibis.expr.operations.generic import Cast
+
+    columns = {}
+    for name, dtype in rel.schema.items():
+        field = Field(rel, name)
+        target = other.get(name)
+        if (
+            dtype.is_string()
+            and target is not None
+            and target.is_string()
+            and dtype.length != target.length
+        ):
+            lengths = (dtype.length, target.length)
+            length = None if None in lengths else max(lengths)
+            if length != dtype.length:
+                field = Cast(field, dtype.copy(length=length))
+        columns[name] = field
+
+    if all(isinstance(column, Field) for column in columns.values()):
+        return rel
+    return Project(rel, columns)
+
+
 @public
 class Set(Relation):
     """Base class for set operations."""
@@ -339,6 +369,10 @@ class Set(Relation):
 
     def __init__(self, left, right, **kwargs):
         err_msg = "Table schemas must be equal for set operations."
+        left, right = (
+            _widen_strings(left, right.schema),
+            _widen_strings(right, left.schema),
+        )
         try:
             missing_from_left = right.schema - left.schema
             missing_from_right = left.schema - right.schema

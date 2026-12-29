@@ -1447,6 +1447,28 @@ def test_union(
         setops_table_foo.union(setops_table_baz)
 
 
+@pytest.mark.parametrize("method", ["union", "intersect", "difference"])
+@pytest.mark.parametrize(
+    ("left_type", "right_type", "expected"),
+    [
+        ("string(5)", "string(10)", "string(10)"),
+        ("string(10)", "string(5)", "string(10)"),
+        ("string(5)", "string", "string"),
+        ("!string(5)", "!string(10)", "!string(10)"),
+    ],
+)
+def test_set_operation_with_different_string_lengths(
+    method, left_type, right_type, expected
+):
+    left = ibis.table({"a": left_type, "b": "int64"})
+    right = ibis.table({"b": "int64", "a": right_type})
+
+    result = getattr(left, method)(right)
+
+    assert result.schema() == ibis.schema({"a": expected, "b": "int64"})
+    assert result.op().right.schema["a"] == dt.dtype(expected)
+
+
 def test_intersection(
     setops_table_foo,
     setops_table_bar,
