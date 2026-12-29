@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import polars as pl
@@ -23,6 +22,7 @@ from ibis.util import gen_name, normalize_filename, normalize_filenames
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from pathlib import Path
 
     import pandas as pd
     import pyarrow as pa
@@ -286,8 +286,7 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
         **kwargs
             Additional keyword arguments passed to Polars loading function.
             See https://pola-rs.github.io/polars/py-polars/html/reference/api/polars.scan_parquet.html
-            for more information (if loading a single file or glob; when loading
-            multiple files polars' `scan_pyarrow_dataset` method is used instead).
+            for more information.
 
         Returns
         -------
@@ -295,21 +294,9 @@ class Backend(SupportsTempTables, BaseBackend, NoUrl, DirectExampleLoader):
             The just-registered table
         """
         table_name = table_name or gen_name("read_parquet")
-        if not isinstance(path, (str, Path)) and len(path) == 1:
-            path = path[0]
-
-        if not isinstance(path, (str, Path)) and len(path) > 1:
-            self._import_pyarrow()
-            import pyarrow.dataset as ds
-
-            path = [normalize_filename(p) for p in path]
-            obj = pl.scan_pyarrow_dataset(
-                source=ds.dataset(path, format="parquet"), **kwargs
-            )
-            self._add_table(table_name, obj)
-        else:
-            path = normalize_filename(path)
-            self._add_table(table_name, pl.scan_parquet(path, **kwargs))
+        paths = normalize_filenames(path)
+        source = paths[0] if len(paths) == 1 else paths
+        self._add_table(table_name, pl.scan_parquet(source, **kwargs))
 
         return self.table(table_name)
 
