@@ -37,8 +37,8 @@ def struct(
         `(str, Value)`.
     type
         An instance of `ibis.expr.datatypes.DataType` or a string indicating
-        the Ibis type of `value`. This is only used if all of the input values
-        are Python literals. eg `struct<a: float, b: string>`.
+        the Ibis type of `value`, e.g. `struct<a: float, b: string>`.
+        When fields contain expressions, the struct is cast to this type.
 
     Returns
     -------
@@ -81,9 +81,22 @@ def struct(
 
     fields = dict(value)
     if any(isinstance(value, Value) for value in fields.values()):
-        names = tuple(fields.keys())
-        values = tuple(fields.values())
-        return ops.StructColumn(names=names, values=values).to_expr()
+        if type is not None:
+            import ibis.expr.datatypes as dt
+
+            target = dt.dtype(type)
+            if not target.is_struct():
+                raise TypeError(f"Expected a struct type, got {target}")
+            if missing := set(target.names).difference(fields):
+                raise TypeError(
+                    f"Cannot construct {target} because of missing keys {missing}"
+                )
+            fields = {name: fields[name] for name in target.names}
+
+        result = ops.StructColumn(
+            names=tuple(fields), values=tuple(fields.values())
+        ).to_expr()
+        return result if type is None else result.cast(target)
     else:
         return literal(collections.OrderedDict(fields), type=type)
 
