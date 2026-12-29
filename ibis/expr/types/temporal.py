@@ -248,6 +248,18 @@ class _TimeComponentMixin:
         """
         return ops.ExtractMicrosecond(self).to_expr()
 
+    def nanosecond(self) -> ir.IntegerValue:
+        """Extract the fractional second in nanoseconds (0 to 999,999,999).
+
+        Examples
+        --------
+        >>> import ibis
+        >>> t = ibis.table({"ts": "timestamp(9)"}, name="events")
+        >>> t.ts.nanosecond().type()
+        Int32(nullable=True)
+        """
+        return ops.ExtractNanosecond(self).to_expr()
+
     def millisecond(self) -> ir.IntegerValue:
         """Extract the millisecond component.
 
