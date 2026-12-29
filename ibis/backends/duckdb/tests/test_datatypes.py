@@ -128,3 +128,14 @@ def test_null_scalar(con, monkeypatch):
 │ NULL │
 └──────┘"""
     assert result == expected
+
+
+def test_array_remove_nullable_target(con):
+    t = ibis.memtable(
+        {
+            "a": [[1, None, 2, None], [1, None, 2, 1], [1, 2], [], None],
+            "target": [None, 1, None, None, None],
+        }
+    )
+    result = con.to_pyarrow(t.a.remove(t.target)).to_pylist()
+    assert result == [[1, 2], [None, 2], [1, 2], [], None]

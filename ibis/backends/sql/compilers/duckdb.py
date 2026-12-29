@@ -234,8 +234,7 @@ class DuckDBCompiler(SQLGlotCompiler):
 
     def visit_ArrayRemove(self, op, *, arg, other):
         x = sg.to_identifier(util.gen_name("x"))
-        should_keep_null = sg.and_(x.is_(NULL), other.is_(sg.not_(NULL)))
-        cond = sg.or_(x.neq(other), should_keep_null)
+        cond = sge.NullSafeNEQ(this=x, expression=other)
         return self.f.list_filter(arg, sge.Lambda(this=cond, expressions=[x]))
 
     def visit_ArrayUnion(self, op, *, left, right):
