@@ -12,6 +12,27 @@ pd = pytest.importorskip("pandas")
 tm = pytest.importorskip("pandas.testing")
 
 
+@pytest.mark.parametrize("encoding", ["iso-8859-1", "utf8"])
+def test_read_csv_encoding(tmp_path, encoding):
+    path = tmp_path / "names.csv"
+    path.write_text("name\ncafé\n", encoding=encoding)
+    t = ibis.polars.connect().read_csv(path, encoding=encoding)
+    assert t.filter(t.name == "café").to_polars()["name"].to_list() == ["café"]
+
+
+def test_read_csv_encoding_multiple_files(tmp_path):
+    paths = [tmp_path / f"{i}.csv" for i in range(2)]
+    for path in paths:
+        path.write_text("name\ncafé\nthé\n", encoding="latin1")
+    t = ibis.polars.connect().read_csv(
+        paths, encoding="latin1", n_rows=3, row_index_name="i", row_index_offset=5
+    )
+    assert t.to_polars().to_dict(as_series=False) == {
+        "i": [5, 6, 7],
+        "name": ["café", "thé", "café"],
+    }
+
+
 def test_cannot_run_sql_after_drop(con):
     t = con.table("functional_alltypes")
     n = t.count().execute()
