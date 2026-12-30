@@ -513,9 +513,9 @@ def test_create_drop_view_database(con_create_database, alltypes, include_catalo
             created = con.create_view(view_name, expr, database=create_db)
             dropped = False
             try:
-                assert set(created.schema().names) == set(expr.schema().names)
+                assert created.schema() == expr.schema()
                 fetched = con.table(view_name, database=read_db)
-                assert set(fetched.schema().names) == set(expr.schema().names)
+                assert fetched.schema() == expr.schema()
                 con.drop_view(view_name, database=drop_db)
                 dropped = True
             finally:
