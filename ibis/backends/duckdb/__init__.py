@@ -477,6 +477,21 @@ class Backend(
 
         self._record_batch_readers_consumed = {}
 
+    def _compile_with_geometry(
+        self,
+        expr: ir.Expr,
+        geometry_func: str | None,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        """Compile `expr`, applying `geometry_func` to its geometry columns."""
+        query = self.compiler.to_sqlglot(
+            expr, limit=limit, params=params, geometry_func=geometry_func
+        )
+        return self._to_sql_string(query, expr)
+
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
     ) -> None:
@@ -1161,6 +1176,10 @@ class Backend(
         -----
         Requires DuckDB >= 1.2.0.
 
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
+
         See Also
         --------
         [DuckDB's `excel` extension docs for writing](https://duckdb.org/docs/stable/extensions/excel.html#writing-xlsx-files)
@@ -1176,7 +1195,7 @@ class Backend(
         True
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        query = self._compile_with_geometry(expr, "st_astext", params=params)
         kwargs["sheet"] = sheet
         kwargs["header"] = header
         args = ["FORMAT 'xlsx'"]
@@ -1580,9 +1599,15 @@ class Backend(
             Whether to write the column names as the first line of the CSV file.
         kwargs
             DuckDB CSV writer arguments. https://duckdb.org/docs/data/csv/overview.html#parameters
+
+        Notes
+        -----
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        query = self._compile_with_geometry(expr, "st_astext", params=params)
         args = [
             "FORMAT 'csv'",
             f"HEADER {int(header)}",
@@ -1725,6 +1750,12 @@ class Backend(
             Date format string.
         timestampformat
             Timestamp format string.
+
+        Notes
+        -----
+        Geometry columns are written as WKT text, e.g. `POINT (1 2)`. Before
+        DuckDB 1.5, coordinates are rounded to about 15 decimal places; use
+        `to_parquet` to keep them exactly.
         """
         opts = [f"COMPRESSION '{compression.upper()}'"]
         if dateformat:
@@ -1734,7 +1765,9 @@ class Backend(
 
         options = f"FORMAT JSON, ARRAY TRUE, {', '.join(opts)}"
 
-        self.raw_sql(f"COPY ({self.compile(expr)}) TO '{path!s}' ({options})")
+        self._run_pre_execute_hooks(expr)
+        query = self._compile_with_geometry(expr, "st_astext")
+        self.raw_sql(f"COPY ({query}) TO '{path!s}' ({options})")
 
     def _get_schema_using_query(self, query: str) -> sch.Schema:
         rows = self.con.sql(f"DESCRIBE {query}").to_arrow_table().to_pydict()

@@ -120,6 +120,12 @@ class SQLBackend(BaseBackend):
             Compiled expression
         """
         query = self.compiler.to_sqlglot(expr, limit=limit, params=params)
+        return self._to_sql_string(query, expr, pretty=pretty)
+
+    def _to_sql_string(
+        self, query: sge.Expression, expr: ir.Expr, *, pretty: bool = False
+    ) -> str:
+        """Render a compiled query in the backend's dialect."""
         try:
             sql = query.sql(
                 dialect=self.dialect,

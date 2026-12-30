@@ -114,22 +114,26 @@ class DuckDBCompiler(SQLGlotCompiler):
         *,
         limit: str | None = None,
         params: Mapping[ir.Expr, Any] | None = None,
+        geometry_func: str | None = "st_aswkb",
     ):
+        """Compile `expr`, applying `geometry_func` to its geometry columns.
+
+        Pass `None` to leave geometry columns as `GEOMETRY`.
+        """
         sql = super().to_sqlglot(expr, limit=limit, params=params)
 
         table_expr = expr.as_table()
         geocols = table_expr.schema().geospatial
 
-        if not geocols:
+        if not geocols or geometry_func is None:
             return sql
 
         quoted = self.quoted
+        convert = self.f[geometry_func]
         return sg.select(
             sge.Star(
                 replace=[
-                    self.f.st_aswkb(sg.column(col, quoted=quoted)).as_(
-                        col, quoted=quoted
-                    )
+                    convert(sg.column(col, quoted=quoted)).as_(col, quoted=quoted)
                     for col in geocols
                 ]
             )
