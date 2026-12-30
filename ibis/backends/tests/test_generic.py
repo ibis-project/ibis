@@ -1451,37 +1451,29 @@ def test_memtable_from_geopandas_dataframe(con, data_dir):
     reason="Materialize doesn't have jsonb_extract_path() function (JSON access differs from Postgres).",
     raises=PsycoPgInternalError,
 )
-def test_pivot_longer(backend):
+@pytest.mark.parametrize(
+    "pivot_cols",
+    [
+        param(["x", "y", "z"], id="same_dtype"),
+        param(["price", "x"], id="mixed_dtype"),
+    ],
+)
+def test_pivot_longer(backend, pivot_cols):
     diamonds = backend.diamonds
     df = diamonds.execute()
-    res = diamonds.pivot_longer(s.cols("x", "y", "z"), names_to="pos", values_to="xyz")
-    assert res.schema().names == (
-        "carat",
-        "cut",
-        "color",
-        "clarity",
-        "depth",
-        "table",
-        "price",
-        "pos",
-        "xyz",
-    )
+    id_vars = [c for c in diamonds.columns if c not in pivot_cols]
+    res = diamonds.pivot_longer(s.cols(*pivot_cols), names_to="pos", values_to="val")
+    assert res.schema().names == (*id_vars, "pos", "val")
     expected = pd.melt(
-        df,
-        id_vars=[
-            "carat",
-            "cut",
-            "color",
-            "clarity",
-            "depth",
-            "table",
-            "price",
-        ],
-        value_vars=list("xyz"),
-        var_name="pos",
-        value_name="xyz",
+        df, id_vars=id_vars, value_vars=pivot_cols, var_name="pos", value_name="val"
     )
-    assert len(res.execute()) == len(expected)
+    result = res.execute()
+    columns = list(expected.columns)
+    backend.assert_frame_equal(
+        result.sort_values(columns).reset_index(drop=True),
+        expected.sort_values(columns).reset_index(drop=True),
+        check_dtype=False,
+    )
 
 
 def test_pivot_wider(backend):
