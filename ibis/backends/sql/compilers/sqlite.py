@@ -14,6 +14,15 @@ from ibis.backends.sql.dialects import SQLite
 from ibis.common.temporal import DateUnit, IntervalUnit
 
 
+def format_temporal(value) -> str:
+    # To ensure comparisons apply uniformly between temporal values
+    # (which are always represented as strings), we need to enforce
+    # that temporal values are formatted the same way that SQLite
+    # formats them. This means " " instead of "T" and no offset suffix
+    # for UTC.
+    return value.isoformat().replace("T", " ").replace("Z", "").replace("+00:00", "")
+
+
 class SQLiteCompiler(SQLGlotCompiler):
     __slots__ = ()
 
@@ -526,17 +535,7 @@ class SQLiteCompiler(SQLGlotCompiler):
             value = int(value)
             dtype = dt.int64(nullable=dtype.nullable)
         elif dtype.is_date() or dtype.is_timestamp() or dtype.is_time():
-            # To ensure comparisons apply uniformly between temporal values
-            # (which are always represented as strings), we need to enforce
-            # that temporal literals are formatted the same way that SQLite
-            # formats them. This means " " instead of "T" and no offset suffix
-            # for UTC.
-            value = (
-                value.isoformat()
-                .replace("T", " ")
-                .replace("Z", "")
-                .replace("+00:00", "")
-            )
+            value = format_temporal(value)
             dtype = dt.string(nullable=dtype.nullable)
         elif (
             dtype.is_map()
