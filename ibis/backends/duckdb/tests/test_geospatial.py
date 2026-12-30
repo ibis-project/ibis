@@ -10,6 +10,7 @@ from packaging.version import parse as vparse
 from pytest import param
 
 import ibis
+import ibis.expr.datatypes as dt
 from ibis.conftest import LINUX, MACOS, SANDBOXED, WINDOWS
 
 duckdb = pytest.importorskip("duckdb")
@@ -18,6 +19,14 @@ gtm = pytest.importorskip("geopandas.testing")
 shapely = pytest.importorskip("shapely")
 
 Point = shapely.Point
+
+DUCKDB_GE_15 = vparse(duckdb.__version__) >= vparse("1.5")
+# skip rather than xfail: some of these writes can crash the process
+skip_duckdb_15 = pytest.mark.skipif(
+    DUCKDB_GE_15 and vparse(duckdb.__version__) < vparse("2"),
+    reason="DuckDB 1.5 fails or crashes writing this format "
+    "(https://github.com/duckdb/duckdb-spatial/issues/818)",
+)
 
 
 def test_geospatial_point(zones, zones_gdf):
@@ -200,8 +209,10 @@ def test_geospatial_buffer_point(zones, zones_gdf):
     gtm.assert_geoseries_equal(buffer.to_pandas(), gp_buffer, check_crs=False)
 
 
-@pytest.mark.xfail_version(
-    duckdb=["shapely>=2.1.0"], raises=AssertionError, reason="numerics are different"
+@pytest.mark.xfail(
+    condition=DUCKDB_GE_15 != (vparse(shapely.__version__) >= vparse("2.1.0")),
+    raises=AssertionError,
+    reason="results depend on whether DuckDB and shapely bundle the same GEOS",
 )
 def test_geospatial_buffer(zones, zones_gdf):
     buffer = zones.geom.buffer(100.0)
@@ -463,7 +474,10 @@ def no_roundtrip(
             None,
             {},
             None,
-            marks=no_roundtrip(reason="duckdb wkb doesn't preserve the geometry type"),
+            marks=[
+                skip_duckdb_15,
+                no_roundtrip(reason="duckdb wkb doesn't preserve the geometry type"),
+            ],
             id="selafin",
         ),
         param("JML", None, {}, None, id="jml"),
@@ -476,7 +490,7 @@ def no_roundtrip(
             marks=no_roundtrip(reason="can't read the written file"),
             id="mvt",
         ),
-        param("MapML", None, {}, None, id="mapml"),
+        param("MapML", None, {}, None, marks=skip_duckdb_15, id="mapml"),
         param(
             "PMTiles",
             None,
@@ -527,7 +541,7 @@ GDAL_DATA = os.environ.get("GDAL_DATA")
                 reason="GDAL_DATA not set",
             ),
         ),
-        "GEORSS",
+        param("GEORSS", marks=skip_duckdb_15),
     ],
 )
 def test_to_geo_geom_only(con, driver, tmp_path):
@@ -544,6 +558,57 @@ def test_to_geo_geom_only(con, driver, tmp_path):
     assert dread.count().execute() == 2
 
 
+def point_table():
+    t = ibis.memtable({"id": [1], "x": [1.0], "y": [2.0]})
+    return t.select("id", geom=t.x.point(t.y))
+
+
+@pytest.mark.skipif(
+    vparse(duckdb.__version__) < vparse("1.1"), reason="DuckDB writes no GeoParquet"
+)
+def test_to_parquet_keeps_geometry_type(tmp_path):
+    con = ibis.duckdb.connect()
+    path = tmp_path / "out.parquet"
+
+    con.to_parquet(point_table(), path)
+
+    assert con.read_parquet(path).geom.type().is_geospatial()
+
+
+def test_to_geo_keeps_geometry(tmp_path):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    path = tmp_path / "out.geojson"
+
+    con.to_geo(point_table(), path, format="GeoJSON")
+
+    assert con.read_geo(path).to_pandas().geom.iloc[0] == Point(1.0, 2.0)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "insert",
+        param(
+            "upsert",
+            marks=pytest.mark.skipif(
+                vparse(duckdb.__version__) < vparse("1.4"),
+                reason="MERGE INTO was added in DuckDB 1.4",
+            ),
+        ),
+    ],
+)
+def test_write_geometry_expr_to_table(method):
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    con.raw_sql("CREATE TABLE points (id BIGINT, geom GEOMETRY)")
+    kwargs = {"on": "id"} if method == "upsert" else {}
+
+    getattr(con, method)("points", point_table(), **kwargs)
+
+    assert con.execute(con.table("points")).geom.iloc[0] == Point(1.0, 2.0)
+
+
 def test_cache_geometry(con, monkeypatch):
     # ibis issue #10324
 
@@ -554,3 +619,60 @@ def test_cache_geometry(con, monkeypatch):
     data = data.select(geom=data.x.point(data.y)).cache()
     result = data.execute()
     assert result.at[0, "geom"] == shapely.Point(1, 2)
+
+
+@pytest.fixture
+def crs_con():
+    con = ibis.duckdb.connect()
+    con.load_extension("spatial")
+    return con
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+@pytest.mark.parametrize("copy", ["create_table", "cache"])
+def test_copies_keep_srid(crs_con, copy):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('EPSG:4326') AS g")
+
+    result = t.cache() if copy == "cache" else crs_con.create_table("copy", t)
+
+    assert result.schema()["g"].srid == 4326
+    assert len(t.union(result).execute()) == 2
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+@pytest.mark.parametrize(
+    ("dtype", "column_type"),
+    [
+        (dt.GeoSpatial(geotype="geometry", srid=4326), "GEOMETRY('EPSG:4326')"),
+        (dt.Point(geotype="geometry", srid=4326), "GEOMETRY('EPSG:4326')"),
+        (dt.GeoSpatial(geotype="geometry"), "GEOMETRY"),
+        # not a code DuckDB knows
+        (dt.GeoSpatial(geotype="geometry", srid=999999), "GEOMETRY"),
+    ],
+)
+def test_create_table_column_crs(dtype, column_type):
+    con = ibis.duckdb.connect()
+
+    con.create_table("t", schema={"g": dtype})
+
+    assert str(con.con.sql("SELECT g FROM t").types[0]) == column_type
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+def test_create_table_keeps_crs_without_srid(crs_con):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('OGC:CRS84') AS g")
+
+    result = crs_con.create_table("copy", t)
+
+    assert result.schema() == t.schema()
+    column_type = crs_con.con.sql("SELECT g FROM copy").types[0]
+    assert str(column_type) == "GEOMETRY('OGC:CRS84')"
+
+
+@pytest.mark.skipif(not DUCKDB_GE_15, reason="geometry types have no CRS")
+def test_cache_matches_schema_of_geometry_operation(crs_con):
+    t = crs_con.sql("SELECT ST_Point(1, 2)::GEOMETRY('EPSG:4326') AS g")
+    # ibis gives the result of an operation no SRID
+    expr = t.select(g=t.g.buffer(1))
+
+    assert expr.cache().schema() == expr.schema()
