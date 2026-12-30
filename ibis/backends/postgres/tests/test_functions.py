@@ -913,6 +913,15 @@ def test_array_index(array_types, index):
     assert result.column("indexed").to_pylist() == expected
 
 
+def test_array_index_computed(array_types):
+    y = array_types.y
+    n = y.length()
+    result = array_types.select(y, first=y[-n], last=y[n - 1]).to_pyarrow()
+    y = result.column("y").to_pylist()
+    assert result.column("first").to_pylist() == [x[0] for x in y]
+    assert result.column("last").to_pylist() == [x[-1] for x in y]
+
+
 @pytest.mark.parametrize("n", [1, 3, 4, 7, -2])
 @pytest.mark.parametrize(
     "mul",

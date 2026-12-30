@@ -143,7 +143,11 @@ class MaterializeCompiler(PostgresCompiler):
             arg_length + sge.paren(index + 1, copy=False),
             index + 1,
         )
-        return sge.paren(arg, copy=False)[index]
+        # `index` is already one-based: say so with `offset`, otherwise sqlglot
+        # adds one again whenever it can infer that the index is an integer
+        return sge.Bracket(
+            this=sge.paren(arg, copy=False), expressions=[index], offset=1
+        )
 
     def visit_ArraySlice(self, op, *, arg, start, stop):
         """Compile ArraySlice operation.
