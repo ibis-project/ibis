@@ -1252,7 +1252,6 @@ def test_median(alltypes, df):
     ["impala", "mysql", "singlestoredb", "mssql", "trino", "flink", "athena"],
     raises=com.OperationNotDefinedError,
 )
-@pytest.mark.notimpl(["db2"], raises=Exception)
 @pytest.mark.notyet(
     ["clickhouse"],
     raises=ClickHouseDatabaseError,
@@ -1888,3 +1887,25 @@ def test_empty_sum(con):
 
     result = con.to_pyarrow(t.x.sum(where=t.x > 1)).as_py()
     assert result is None
+
+
+# CI-only probes: boolean aggregates used where SQL wants a predicate
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda t: t.group_by("string_col").having(t.bool_col.any()).aggregate(n=t.count()),
+        lambda t: t.group_by("string_col").having(t.bool_col.all()).aggregate(n=t.count()),
+        lambda t: t.group_by("string_col").having(t.bool_col.max()).aggregate(n=t.count()),
+        lambda t: t.aggregate(x=t.bool_col.any().ifelse(1, 2)),
+        lambda t: t.aggregate(x=~t.bool_col.any()),
+        lambda t: t.aggregate(x=t.bool_col.any() & t.bool_col.all()),
+        lambda t: t.group_by("string_col").aggregate(x=t.bool_col.any()).filter(lambda s: s.x),
+        lambda t: t.group_by("string_col").aggregate(x=t.bool_col.min()).filter(lambda s: ~s.x),
+    ],
+    ids=["having-any", "having-all", "having-max", "ifelse", "not", "and", "filter", "filter-not-min"],
+)
+def test_ci_probe_bool_agg(alltypes, build):
+    expr = build(alltypes)
+    sql = ibis.to_sql(expr)
+    result = expr.execute()
+    pytest.fail(f"PROBE RAN\n{sql}\n{result.head(12)}")

@@ -2501,11 +2501,6 @@ def test_static_table_slice(backend, slc, expected_count_fn):
     reason="pyspark and databricks don't support dynamic limit/offset",
 )
 @pytest.mark.notyet(["flink"], reason="flink doesn't support dynamic limit/offset")
-@pytest.mark.notyet(
-    ["db2"],
-    raises=IbmDb2Error,
-    reason="Db2 does not support dynamic ROWS offset",
-)
 def test_dynamic_table_slice(backend, slc, expected_count_fn):
     t = backend.functional_alltypes
 
@@ -2583,11 +2578,6 @@ def test_dynamic_table_slice(backend, slc, expected_count_fn):
     ["materialize"],
     raises=PsycoPgInternalError,
     reason="Materialize doesn't support subqueries in OFFSET clause.",
-)
-@pytest.mark.notyet(
-    ["db2"],
-    raises=IbmDb2Error,
-    reason="Db2 does not support dynamic ROWS offset",
 )
 def test_dynamic_table_slice_with_computed_offset(backend):
     t = backend.functional_alltypes

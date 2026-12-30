@@ -373,11 +373,6 @@ def test_numeric_literal(con, backend, expr, expected_types):
             },
             marks=[
                 pytest.mark.notimpl(["exasol"], raises=ExaQueryError),
-                pytest.mark.notyet(
-                    ["db2"],
-                    raises=IbmDb2Error,
-                    reason="Db2's maximum decimal precision is 31",
-                ),
             ],
             id="decimal-small",
         ),
@@ -452,11 +447,6 @@ def test_numeric_literal(con, backend, expr, expected_types):
                     ["materialize"],
                     reason="precision for type numeric must be between 1 and 39",
                     raises=PsycoPgInternalError,
-                ),
-                pytest.mark.notyet(
-                    ["db2"],
-                    raises=IbmDb2Error,
-                    reason="Db2's maximum decimal precision is 31",
                 ),
             ],
             id="decimal-big",
@@ -1779,9 +1769,6 @@ def test_scalar_round_is_integer(con):
 )
 @pytest.mark.notyet(["exasol"], raises=ExaQueryError)
 @pytest.mark.notimpl(["flink"], raises=NotImplementedError)
-@pytest.mark.notyet(
-    ["db2"], raises=IbmDb2Error, reason="Db2's maximum decimal precision is 31"
-)
 def test_memtable_decimal(con, numbers):
     schema = ibis.schema(dict(numbers=dt.Decimal(38, 9)))
 
