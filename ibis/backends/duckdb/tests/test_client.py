@@ -518,3 +518,131 @@ def test_basic_enum_schema_inference(con, converter):
     t = con.table(name)
     assert t.e.type() == dt.string
     assert set(converter(t.e)) == {"a", "b"}
+
+
+def test_insert_map_from_records():
+    con = ibis.duckdb.connect()
+    schema = ibis.schema(
+        [
+            ("id", "string"),
+            ("filter", "map<string, array<string>>"),
+        ]
+    )
+    rows = [
+        {"id": "1", "filter": {"field": ["a", "b"]}},
+        {"id": "2", "filter": {"other": ["c"]}},
+        {"id": "3", "filter": {}},
+        {"id": "4", "filter": None},
+    ]
+
+    con.create_table("tmp", schema=schema, overwrite=True)
+    con.insert("tmp", rows)
+    assert con.table("tmp").order_by("id").execute().to_dict("records") == rows
+
+    t2 = con.create_table("tmp2", rows, schema=schema, overwrite=True)
+    assert t2.order_by("id").execute().to_dict("records") == rows
+
+    con.upsert(
+        "tmp",
+        [
+            {"id": "2", "filter": {"updated": ["d"]}},
+            {"id": "5", "filter": {"e": ["f"]}},
+        ],
+        on="id",
+    )
+    assert con.table("tmp").order_by("id").execute().to_dict("records") == [
+        {"id": "1", "filter": {"field": ["a", "b"]}},
+        {"id": "2", "filter": {"updated": ["d"]}},
+        {"id": "3", "filter": {}},
+        {"id": "4", "filter": None},
+        {"id": "5", "filter": {"e": ["f"]}},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("schema", "data", "expected"),
+    [
+        param(
+            ibis.schema([("id", "string"), ("filter", "map<int64, array<string>>")]),
+            [{"id": "1", "filter": {1: ["a", "b"]}}],
+            [{"id": "1", "filter": {1: ["a", "b"]}}],
+            id="int_keys",
+        ),
+        param(
+            ibis.schema([("id", "string"), ("filter", "map<string, array<string>>")]),
+            [("1", {"field": ["a", "b"]}), ("2", {"other": ["c"]})],
+            [
+                {"id": "1", "filter": {"field": ["a", "b"]}},
+                {"id": "2", "filter": {"other": ["c"]}},
+            ],
+            id="positional_tuples",
+        ),
+        param(
+            ibis.schema([("id", "string"), ("filter", "map<string, array<string>>")]),
+            {"id": ["1", "2"], "filter": [{"field": ["a", "b"]}, {"other": ["c"]}]},
+            [
+                {"id": "1", "filter": {"field": ["a", "b"]}},
+                {"id": "2", "filter": {"other": ["c"]}},
+            ],
+            id="dict_of_lists",
+        ),
+        param(
+            ibis.schema(
+                [("id", "string"), ("filters", "array<map<string, array<int64>>>")]
+            ),
+            [{"id": "1", "filters": [{"a": [1, 2]}, {"b": [3]}]}],
+            [{"id": "1", "filters": [{"a": [1, 2]}, {"b": [3]}]}],
+            id="nested_array_of_map",
+        ),
+        param(
+            ibis.schema(
+                [("id", "string"), ("nested", "struct<m: map<string, string>>")]
+            ),
+            [
+                {"id": "1", "nested": {"m": {"a": "b"}}},
+                {"id": "2", "nested": {"m": {"c": "d"}}},
+            ],
+            [
+                {"id": "1", "nested": {"m": {"a": "b"}}},
+                {"id": "2", "nested": {"m": {"c": "d"}}},
+            ],
+            id="nested_struct_of_map",
+        ),
+        param(
+            ibis.schema(
+                [("id", "string"), ("nested", "map<string, map<string, int64>>")]
+            ),
+            [
+                {"id": "1", "nested": {"a": {"x": 1}}},
+                {"id": "2", "nested": {"b": {"y": 2}}},
+            ],
+            [
+                {"id": "1", "nested": {"a": {"x": 1}}},
+                {"id": "2", "nested": {"b": {"y": 2}}},
+            ],
+            id="nested_map_of_map",
+        ),
+        param(
+            ibis.schema([("id", "string"), ("filter", "map<string, string>")]),
+            [{"id": "1", "filter": {"k": 1}}],
+            [{"id": "1", "filter": {"k": "1"}}],
+            id="castable_value_type",
+        ),
+    ],
+)
+def test_insert_map_variants(schema, data, expected):
+    con = ibis.duckdb.connect()
+    con.create_table("tmp", schema=schema, overwrite=True)
+    con.insert("tmp", data)
+    assert con.table("tmp").order_by("id").execute().to_dict("records") == expected
+
+
+def test_insert_map_subset_columns():
+    con = ibis.duckdb.connect()
+    con.raw_sql(
+        'CREATE TABLE tmp ("id" INT DEFAULT 1, "filter" MAP(VARCHAR, VARCHAR[]))'
+    )
+    con.insert("tmp", [{"filter": {"field": ["a", "b"]}}])
+    assert con.table("tmp").execute().to_dict("records") == [
+        {"id": 1, "filter": {"field": ["a", "b"]}}
+    ]

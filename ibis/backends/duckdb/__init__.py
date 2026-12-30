@@ -31,7 +31,7 @@ from ibis.backends import (
     SupportsTempTables,
     UrlFromPath,
 )
-from ibis.backends.sql import SQLBackend
+from ibis.backends.sql import SQLBackend, _coerce_memtable_map_types
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
 from ibis.expr.operations.udf import InputType
@@ -190,10 +190,15 @@ class Backend(
             catalog = "temp"
             database = "main"
 
+        if schema is not None:
+            schema = ibis.schema(schema)
+
         in_memory = False
         if obj is not None:
             if not isinstance(obj, ir.Expr):
                 table = ibis.memtable(obj)
+                if schema is not None:
+                    table = _coerce_memtable_map_types(table, schema)
                 in_memory = True
             else:
                 table = obj
@@ -206,8 +211,6 @@ class Backend(
 
         if schema is None:
             schema = table.schema()
-        else:
-            schema = ibis.schema(schema)
 
         if null_fields := schema.null_fields:
             raise exc.IbisTypeError(
