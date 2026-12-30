@@ -518,3 +518,23 @@ def test_basic_enum_schema_inference(con, converter):
     t = con.table(name)
     assert t.e.type() == dt.string
     assert set(converter(t.e)) == {"a", "b"}
+
+
+def test_unsupported_operation_in_interactive_mode(con, monkeypatch):
+    generator = con.dialect.generator_class
+    select_sql = generator.select_sql
+    compiled = []
+
+    def unsupported_select_sql(self, expression):
+        # the error message has the repr of the expression, which in
+        # interactive mode would run the expression, and so compile it again
+        assert not compiled
+        compiled.append(expression)
+        self.unsupported("no SELECT today")
+        return select_sql(self, expression)
+
+    monkeypatch.setattr(generator, "select_sql", unsupported_select_sql)
+    monkeypatch.setattr(ibis.options, "interactive", True)
+
+    with pytest.raises(com.UnsupportedOperationError, match="no SELECT today"):
+        con.compile(con.tables.functional_alltypes)
