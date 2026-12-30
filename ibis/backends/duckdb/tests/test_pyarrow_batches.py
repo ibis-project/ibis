@@ -191,6 +191,10 @@ def test_batches_match_table_for_stored_types(con, statements):
     assert_batches_match_table(con, con.table("u"))
 
 
+def test_batches_match_table_for_names_differing_by_case(con):
+    assert_batches_match_table(con, con.sql('SELECT 1 AS a, 2 AS "A"'))
+
+
 def test_batches_match_table_for_geometry(con):
     pytest.importorskip("geoarrow.types")
     con.load_extension("spatial")

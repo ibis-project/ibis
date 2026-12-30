@@ -1463,6 +1463,8 @@ class Backend(
 
             # a false filter gives the reader's types without running the query
             empty = relation.filter("false").to_arrow_table()
+            # the filter renames columns that differ only by case
+            empty = empty.rename_columns(relation.columns)
             reader = pa.ipc.RecordBatchReader.from_batches(empty.schema, batches())
 
         # DuckDB's Arrow types don't always match the ibis schema, e.g. an
