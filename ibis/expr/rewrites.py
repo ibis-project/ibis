@@ -20,9 +20,10 @@ from ibis.common.typing import VarTuple  # noqa: TC001
 from ibis.util import Namespace, promote_list
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     import ibis.expr.types as ir
+    from ibis.expr.builders import WindowBuilder
 
 p = Namespace(pattern, module=ops)
 d = Namespace(deferred, module=ops)
@@ -304,22 +305,61 @@ def rewrite_filter_input(value):
     )
 
 
+def dedupe_sort_keys(keys: Iterable[ops.SortKey]) -> tuple[ops.SortKey, ...]:
+    """Keep one sort key per expression.
+
+    Each expression keeps its first position, and its last direction and null
+    ordering.
+    """
+    return tuple({key.arg: key for key in keys}.values())
+
+
+def hoist_order_by(
+    reduction: ops.Orderable, window: WindowBuilder
+) -> tuple[ops.SortKey, ...]:
+    """Combine the ordering of a reduction with the ordering of its window.
+
+    The keys of the reduction are more specific, so they come first. The keys of
+    the window break ties.
+    """
+    outer = dedupe_sort_keys(window.orderings)
+    inner = dedupe_sort_keys(reduction.order_by)
+    inner_args = {key.arg for key in inner}
+    merged = inner + tuple(key for key in outer if key.arg not in inner_args)
+
+    # The ordering of a window also determines which rows are in a bounded
+    # frame, so there the reduction can't be allowed to change it.
+    is_bounded = window.start is not None or window.end is not None
+    if is_bounded and outer and merged != outer:
+        raise ExpressionError(
+            f"`{reduction.__class__.__name__}` has an `order_by` that conflicts with "
+            "the `order_by` of its window, which is ambiguous when the window frame "
+            "is bounded. Specify `order_by` in only one of the two places."
+        )
+    return merged
+
+
 @replace(p.Analytic | p.Reduction)
-def window_wrap_reduction(_, window):
+def window_wrap_reduction(_: ops.Analytic | ops.Reduction, window: WindowBuilder):
     # Wrap analytic and reduction functions in a window function. Used in the
     # value.over() API.
+    if isinstance(_, ops.Orderable):
+        order_by = hoist_order_by(_, window)
+        _ = _.copy(order_by=())
+    else:
+        order_by = dedupe_sort_keys(window.orderings)
     return ops.WindowFunction(
         _,
         how=window.how,
         start=window.start,
         end=window.end,
-        group_by=window.groupings,
-        order_by=window.orderings,
+        group_by=tuple(toolz.unique(window.groupings)),
+        order_by=order_by,
     )
 
 
 @replace(p.WindowFunction)
-def window_merge_frames(_, window):
+def window_merge_frames(_: ops.WindowFunction, window: WindowBuilder):
     # Merge window frames, used in the value.over() and groupby.select() APIs.
     if _.how != window.how:
         raise ExpressionError(
@@ -336,28 +376,22 @@ def window_merge_frames(_, window):
     end = _.end or window.end
     group_by = tuple(toolz.unique(_.group_by + window.groupings))
 
-    order_keys = {}
-    for sort_key in window.orderings + _.order_by:
-        order_keys[sort_key.arg] = sort_key.ascending, sort_key.nulls_first
-
-    order_by = (
-        ops.SortKey(expr, ascending=ascending, nulls_first=nulls_first)
-        for expr, (ascending, nulls_first) in order_keys.items()
-    )
+    order_by = dedupe_sort_keys(window.orderings + _.order_by)
     return _.copy(start=start, end=end, group_by=group_by, order_by=order_by)
 
 
-def rewrite_window_input(value, window):
+def rewrite_window_input(node: ops.Node, window: WindowBuilder):
     context = {"window": window}
-    # if self is a reduction or analytic function, wrap it in a window function
-    node = value.replace(
+    # merge the requested window frame into any existing window functions. This
+    # must come before the wrapping below, so that the newly created window
+    # functions aren't merged with the window they were created from
+    node = node.replace(window_merge_frames, filter=p.Value, context=context)
+    # wrap any remaining reductions or analytic functions in a window function
+    return node.replace(
         window_wrap_reduction,
         filter=p.Value & ~p.WindowFunction,
         context=context,
     )
-    # if self is already a window function, merge the existing window frame
-    # with the requested window frame
-    return node.replace(window_merge_frames, filter=p.Value, context=context)
 
 
 # TODO(kszucs): schema comparison should be updated to not distinguish between

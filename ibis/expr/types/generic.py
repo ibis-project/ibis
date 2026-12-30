@@ -881,7 +881,10 @@ class Value(Expr):
         group_by
             Grouping key
         order_by
-            Ordering key
+            Ordering key. If the expression is a reduction with its own
+            ordering, for example `first(order_by=...)`, then the reduction's
+            keys take precedence and these keys break ties. If the window frame
+            is bounded, then conflicting orderings raise an error.
 
         Returns
         -------

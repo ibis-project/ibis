@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from pytest import param
 
 import ibis
 import ibis.expr.operations as ops
+from ibis import _
 from ibis.common.exceptions import ExpressionError, IbisTypeError
 
 
@@ -78,3 +80,71 @@ def test_rank_followed_by_over_call_merge_frames(alltypes):
     expr1 = t.f.percent_rank().over(ibis.window(group_by=t.f.notnull()))
     expr2 = ibis.percent_rank().over(group_by=t.f.notnull(), order_by=t.f)
     assert expr1.equals(expr2)
+
+
+@pytest.fixture
+def abcd():
+    return ibis.table({"a": "int64", "b": "int64", "c": "int64", "d": "int64"})
+
+
+@pytest.mark.parametrize(
+    "agg",
+    [
+        lambda c, **kw: c.first(**kw),
+        lambda c, **kw: c.last(**kw),
+        lambda c, **kw: c.collect(**kw),
+        lambda c, **kw: c.cast("string").group_concat(**kw),
+    ],
+    ids=["first", "last", "collect", "group_concat"],
+)
+@pytest.mark.parametrize(
+    ("inner", "outer", "expected"),
+    [
+        param("d", None, ["d"], id="inner_only"),
+        param(None, "b", ["b"], id="outer_only"),
+        param("d", "b", ["d", "b"], id="inner_first"),
+        param("d", ["b", "d"], ["d", "b"], id="duplicate"),
+        param(
+            ibis.desc("d"),
+            ["b", ibis.asc("d")],
+            [ibis.desc("d"), "b"],
+            id="conflicting_direction",
+        ),
+        param(
+            _.b + 1, "b", [_.b + 1, "b"], id="different_expression_of_the_same_column"
+        ),
+    ],
+)
+def test_reduction_order_by_is_merged_into_window(abcd, agg, inner, outer, expected):
+    t = abcd
+    ordered = agg(t.c, order_by=inner)
+    expected = agg(t.c).over(group_by="a", order_by=expected)
+
+    assert ordered.over(group_by="a", order_by=outer).equals(expected)
+
+    grouped = t.group_by("a")
+    if outer is not None:
+        grouped = grouped.order_by(outer)
+    assert grouped.mutate(x=ordered).equals(t.mutate(x=expected))
+
+
+@pytest.mark.parametrize("frame", [{"rows": (-1, 0)}, {"range": (-1, 0)}])
+def test_reduction_order_by_with_bounded_frame(abcd, frame):
+    t = abcd
+    ordered = t.c.collect(order_by="d")
+
+    with pytest.raises(ExpressionError, match="conflicts with"):
+        ordered.over(order_by="b", **frame)
+    with pytest.raises(ExpressionError, match="conflicts with"):
+        ordered.over(order_by=ibis.desc("d"), **frame)
+
+    # not ambiguous
+    for outer in (None, "d", ["d", "b"]):
+        expected = t.c.collect().over(order_by=outer or "d", **frame)
+        assert ordered.over(order_by=outer, **frame).equals(expected)
+
+
+def test_chained_over_merges_order_by(abcd):
+    t = abcd
+    expr = t.c.sum().over(order_by=[t.b, t.d]).over(order_by=[t.a, t.b])
+    assert expr.equals(t.c.sum().over(order_by=[t.a, t.b, t.d]))

@@ -29,6 +29,7 @@ class Filterable(Value):
     where: Optional[Value[dt.Boolean]] = None
 
 
+@public
 class Orderable(Filterable, Reduction):
     """A Reduction with an `order_by` clause, e.g. `first`, `last`, `collect`."""
 
