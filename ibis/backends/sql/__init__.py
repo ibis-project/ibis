@@ -120,6 +120,12 @@ class SQLBackend(BaseBackend):
             Compiled expression
         """
         query = self.compiler.to_sqlglot(expr, limit=limit, params=params)
+        return self._to_sql_string(query, expr, pretty=pretty)
+
+    def _to_sql_string(
+        self, query: sge.Expression, expr: ir.Expr, *, pretty: bool = False
+    ) -> str:
+        """Render a compiled query in the backend's dialect."""
         try:
             sql = query.sql(
                 dialect=self.dialect,
@@ -133,6 +139,10 @@ class SQLBackend(BaseBackend):
             ) from e
         self._log(sql)
         return sql
+
+    def _compile_for_write(self, expr: ir.Expr, /, **kwargs: Any) -> str:
+        """Compile a query whose result the database itself stores or writes out."""
+        return self.compile(expr, **kwargs)
 
     def _log(self, sql: str) -> None:
         """Log `sql`.
@@ -503,7 +513,7 @@ class SQLBackend(BaseBackend):
         )
 
         query = sge.insert(
-            expression=self.compile(source),
+            expression=self._compile_for_write(source),
             into=sg.table(target, db=db, catalog=catalog, quoted=quoted),
             columns=[sg.to_identifier(col, quoted=quoted) for col in columns],
             dialect=compiler.dialect,
@@ -677,7 +687,7 @@ class SQLBackend(BaseBackend):
             into=sg.table(target, db=db, catalog=catalog, quoted=quoted).as_(
                 sg.to_identifier(target_alias, quoted=quoted), table=True
             ),
-            using=f"({self.compile(source)}) AS {sg.to_identifier(source_alias, quoted=quoted)}",
+            using=f"({self._compile_for_write(source)}) AS {sg.to_identifier(source_alias, quoted=quoted)}",
             on=sge.Paren(
                 this=sg.and_(
                     *(

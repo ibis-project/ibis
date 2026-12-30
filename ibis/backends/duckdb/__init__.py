@@ -125,6 +125,27 @@ class Backend(
             query = query.sql(dialect=self.name)
         return self.con.execute(query, **kwargs)
 
+    @property
+    def _write_geometry_func(self) -> str | None:
+        """Conversion for geometry columns that DuckDB itself stores or writes out.
+
+        From 1.5, DuckDB no longer treats WKB as `GEOMETRY` there: file writers
+        store plain bytes, and on 1.5 inserting into a `GEOMETRY` column fails.
+        """
+        return None if vparse(self.version) >= vparse("1.5") else "st_aswkb"
+
+    def _compile_for_write(
+        self,
+        expr: ir.Expr,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        return self._compile_with_geometry(
+            expr, self._write_geometry_func, limit=limit, params=params
+        )
+
     def create_table(
         self,
         name: str,
@@ -200,7 +221,9 @@ class Backend(
 
             self._run_pre_execute_hooks(table)
 
-            query = self.compiler.to_sqlglot(table)
+            query = self.compiler.to_sqlglot(
+                table, geometry_func=self._write_geometry_func
+            )
         else:
             query = None
 
@@ -221,11 +244,12 @@ class Backend(
         else:
             temp_name = name
 
+        column_defs = schema.to_sqlglot_column_defs(dialect)
+        if vparse(self.version) >= vparse("1.5"):
+            self._set_column_crs(column_defs, schema, query)
+
         initial_table = sg.table(temp_name, catalog=catalog, db=database, quoted=quoted)
-        target = sge.Schema(
-            this=initial_table,
-            expressions=schema.to_sqlglot_column_defs(dialect),
-        )
+        target = sge.Schema(this=initial_table, expressions=column_defs)
 
         create_stmt = sge.Create(
             kind="TABLE",
@@ -381,7 +405,8 @@ class Backend(
     def _convert_kwargs(kwargs: MutableMapping) -> None:
         read_only = str(kwargs.pop("read_only", "False")).capitalize()
         try:
-            kwargs["read_only"] = ast.literal_eval(read_only)
+            # bool: DuckDB 2.0 rejects the 1 that `?read_only=1` evaluates to
+            kwargs["read_only"] = bool(ast.literal_eval(read_only))
         except ValueError as e:
             raise ValueError(
                 f"invalid value passed to ast.literal_eval: {read_only!r}"
@@ -476,6 +501,21 @@ class Backend(
             self.settings["python_enable_replacements"] = False
 
         self._record_batch_readers_consumed = {}
+
+    def _compile_with_geometry(
+        self,
+        expr: ir.Expr,
+        geometry_func: str | None,
+        /,
+        *,
+        limit: int | str | None = None,
+        params: Mapping[ir.Scalar, Any] | None = None,
+    ) -> str:
+        """Compile `expr`, applying `geometry_func` to its geometry columns."""
+        query = self.compiler.to_sqlglot(
+            expr, limit=limit, params=params, geometry_func=geometry_func
+        )
+        return self._to_sql_string(query, expr)
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1390,8 +1430,8 @@ class Backend(
         table = expr.as_table()
         sql = self.compile(table, limit=limit, params=params)
 
-        if vparse(self.version) >= vparse("2"):
-            # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
+        if vparse(self.version) >= vparse("1.5"):
+            # DuckDB 1.5 deprecated `fetch_record_batch` and 2.0 removed it
             result = self.con.sql(sql)
 
             def batch_producer(rel):
@@ -1546,7 +1586,7 @@ class Backend(
         >>> con.to_parquet(penguins, tempfile.mkdtemp(), partition_by=("year", "island"))
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        query = self._compile_for_write(expr, params=params)
         args = ["FORMAT 'parquet'", *(f"{k.upper()} {v!r}" for k, v in kwargs.items())]
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
         with self._safe_raw_sql(copy_cmd):
@@ -1625,6 +1665,13 @@ class Backend(
         kwargs
             Additional keyword arguments passed to the DuckDB `COPY` command.
 
+        Notes
+        -----
+        DuckDB 2.0 needs to be told the axis order when writing geometries that
+        have a CRS. Ibis enables `geometry_always_xy` for such a write, unless
+        you have already set it, so coordinates are written as (x, y). Before
+        2.0, some formats (for example KML) swap them for EPSG:4326.
+
         Examples
         --------
         >>> import os
@@ -1633,32 +1680,22 @@ class Backend(
         >>> ibis.options.interactive = True
         >>> from ibis import _
 
-        Load some geospatial data
+        Load some geospatial data, where the `geom` column holds the geometries
 
         >>> con = ibis.duckdb.connect()
         >>> zones = ibis.examples.zones.fetch(backend=con)
-        >>> zones[["zone", "geom"]].head()
-        ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-        ┃ zone                                  ┃ geom                                 ┃
-        ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-        │ string                                │ geospatial:geometry                  │
-        ├───────────────────────────────────────┼──────────────────────────────────────┤
-        │                                       │ <POLYGON ((933100.918 192536.086,    │
-        │ Newark Airport                        │ 933091.011 192572.175, 933088.585    │
-        │                                       │ 192604.9...>                         │
-        │                                       │ <MULTIPOLYGON (((1033269.244         │
-        │ Jamaica Bay                           │ 172126.008, 1033439.643 170883.946,  │
-        │                                       │ 1033473.265...>                      │
-        │                                       │ <POLYGON ((1026308.77 256767.698,    │
-        │ Allerton/Pelham Gardens               │ 1026495.593 256638.616, 1026567.23   │
-        │                                       │ 256589....>                          │
-        │                                       │ <POLYGON ((992073.467 203714.076,    │
-        │ Alphabet City                         │ 992068.667 203711.502, 992061.716    │
-        │                                       │ 203711.7...>                         │
-        │                                       │ <POLYGON ((935843.31 144283.336,     │
-        │ Arden Heights                         │ 936046.565 144173.418, 936387.922    │
-        │                                       │ 143967.75...>                        │
-        └───────────────────────────────────────┴──────────────────────────────────────┘
+        >>> zones[["zone", "borough", "LocationID"]].head()
+        ┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┓
+        ┃ zone                    ┃ borough       ┃ LocationID ┃
+        ┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━┩
+        │ string                  │ string        │ int32      │
+        ├─────────────────────────┼───────────────┼────────────┤
+        │ Newark Airport          │ EWR           │          1 │
+        │ Jamaica Bay             │ Queens        │          2 │
+        │ Allerton/Pelham Gardens │ Bronx         │          3 │
+        │ Alphabet City           │ Manhattan     │          4 │
+        │ Arden Heights           │ Staten Island │          5 │
+        └─────────────────────────┴───────────────┴────────────┘
 
         Write to a GeoJSON file
 
@@ -1679,7 +1716,7 @@ class Backend(
         ...     )
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params, limit=limit)
+        query = self._compile_for_write(expr, params=params, limit=limit)
 
         args = ["FORMAT GDAL", f"DRIVER '{format}'"]
 
@@ -1692,8 +1729,40 @@ class Backend(
 
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
 
-        with self._safe_raw_sql(copy_cmd):
+        axis_order = contextlib.nullcontext()
+        if vparse(self.version) >= vparse("2"):
+            self._load_extensions(["spatial"])
+            if "srs" in map(str.lower, kwargs) or self._has_crs(query):
+                axis_order = self._geometry_always_xy()
+
+        with axis_order, self._safe_raw_sql(copy_cmd):
             pass
+
+    def _has_crs(self, query: str) -> bool:
+        """Whether `query` returns a geometry column that has a CRS."""
+        return any(str(t).startswith("GEOMETRY(") for t in self.con.sql(query).types)
+
+    @contextlib.contextmanager
+    def _geometry_always_xy(self):
+        """Enable `geometry_always_xy` for a write, unless already set."""
+        if self.settings["geometry_always_xy"] is not None:
+            yield
+            return
+
+        # A failed write aborts an open transaction, after which this connection
+        # can't reset the setting. Another cursor can, if the setting is global.
+        txid = "SELECT txid_current()"
+        if self.con.execute(txid).fetchall() == self.con.execute(txid).fetchall():
+            connection, scope = contextlib.closing(self.con.cursor()), "GLOBAL"
+        else:
+            connection, scope = contextlib.nullcontext(self.con), "SESSION"
+
+        with connection as con:
+            con.execute(f"SET {scope} geometry_always_xy = true").fetchall()
+            try:
+                yield
+            finally:
+                con.execute(f"RESET {scope} geometry_always_xy").fetchall()
 
     @util.experimental
     def to_json(
@@ -1758,6 +1827,49 @@ class Backend(
             obj = data.to_pyarrow(schema)
 
         self.con.register(op.name, obj)
+
+    def _set_column_crs(
+        self,
+        column_defs: list[sge.ColumnDef],
+        schema: sch.Schema,
+        query: sge.Expression | None,
+    ) -> None:
+        """Give the geometry columns of a new table their coordinate system.
+
+        From DuckDB 1.5 it is part of the column type. It comes from the SRID of
+        the ibis type, or else from `query`, if it is one that ibis has no SRID
+        for, such as `OGC:CRS84`.
+        """
+        if not schema.geospatial:
+            return
+
+        query_types = {}
+        if query is not None:
+            relation = self.con.sql(query.sql(self.dialect))
+            query_types = dict(zip(relation.columns, map(str, relation.types)))
+
+        from_string = self.compiler.type_mapper.from_string
+        for column_def, (name, dtype) in zip(column_defs, schema.items()):
+            if not dtype.is_geospatial():
+                continue
+
+            if dtype.srid is not None:
+                column_type = f"GEOMETRY('EPSG:{dtype.srid}')"
+                # DuckDB refuses codes it doesn't know, and `spatial` has them
+                try:
+                    self._load_extensions(["spatial"])
+                    self.con.sql(f"SELECT CAST(NULL AS {column_type})")
+                except duckdb.Error:
+                    continue
+            else:
+                column_type = query_types.get(name, "")
+                # only a CRS that doesn't change the table's ibis type
+                if not column_type.startswith("GEOMETRY(") or (
+                    from_string(column_type).srid is not None
+                ):
+                    continue
+
+            column_def.set("kind", sge.DataType.build(column_type, dialect="duckdb"))
 
     def _register_udfs(self, expr: ir.Expr) -> None:
         con = self.con

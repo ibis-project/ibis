@@ -353,6 +353,21 @@ class SqlglotType(TypeMapper):
         return dt.Decimal(precision, scale, nullable=nullable)
 
     @classmethod
+    def _parse_geo_arg(cls, arg: sge.DataTypeParam, srid: sge.DataTypeParam | None):
+        """Return the type class and SRID for a geospatial type's first argument.
+
+        That's a geometry type such as `point` or, from DuckDB 1.5, a CRS such
+        as `'EPSG:4326'`.
+        """
+        name = arg.this.this
+        if (typeclass := _geotypes.get(name)) is not None:
+            return typeclass, srid
+        authority, _, code = name.partition(":")
+        if srid is None and authority == "EPSG" and code.isdigit():
+            srid = sge.DataTypeParam(this=sge.Literal.number(code))
+        return dt.GeoSpatial, srid
+
+    @classmethod
     def _from_sqlglot_GEOMETRY(
         cls,
         arg: sge.DataTypeParam | None = None,
@@ -360,7 +375,7 @@ class SqlglotType(TypeMapper):
         nullable: bool | None = None,
     ) -> sge.DataType:
         if arg is not None:
-            typeclass = _geotypes[arg.this.this]
+            typeclass, srid = cls._parse_geo_arg(arg, srid)
         else:
             typeclass = dt.GeoSpatial
         if srid is not None:
@@ -375,7 +390,7 @@ class SqlglotType(TypeMapper):
         nullable: bool | None = None,
     ) -> sge.DataType:
         if arg is not None:
-            typeclass = _geotypes[arg.this.this]
+            typeclass, srid = cls._parse_geo_arg(arg, srid)
         else:
             typeclass = dt.GeoSpatial
         if srid is not None:
