@@ -1139,6 +1139,40 @@ def test_first_last(backend):
     backend.assert_frame_equal(result, expected)
 
 
+@pytest.mark.notimpl(["druid"], raises=PyDruidProgrammingError)
+@pytest.mark.parametrize(
+    ("how", "expected"),
+    [
+        param("first", [20, 20, 40, 40, 40], id="first"),
+        param("last", [10, 10, 50, 50, 50], id="last"),
+    ],
+)
+@pytest.mark.parametrize(
+    "windowed",
+    [
+        param(lambda t, agg: t.mutate(res=agg.over(group_by="g")), id="over"),
+        param(lambda t, agg: t.group_by("g").mutate(res=agg), id="group_by"),
+        param(
+            # the ordering of the reduction takes precedence
+            lambda t, agg: t.mutate(res=agg.over(group_by="g", order_by="id")),
+            id="over_order_by",
+        ),
+    ],
+)
+def test_first_last_order_by(con, how, expected, windowed):
+    t = ibis.memtable(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "g": [1, 1, 2, 2, 2],
+            "k": [2, 1, 4, 3, 5],
+            "v": [10, 20, 30, 40, 50],
+        }
+    )
+    agg = getattr(t.v, how)(order_by="k")
+    expr = windowed(t, agg).order_by("id")
+    assert con.to_pyarrow(expr.res).to_pylist() == expected
+
+
 @pytest.mark.notyet(
     ["bigquery"], raises=GoogleBadRequest, reason="not supported by BigQuery"
 )

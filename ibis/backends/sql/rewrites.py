@@ -204,7 +204,22 @@ def first_to_firstvalue(_, **kwargs):
             "in a window function"
         )
     klass = FirstValue if isinstance(_.func, ops.First) else LastValue
-    return _.copy(func=klass(_.func.arg))
+    # `FIRST_VALUE` and `LAST_VALUE` don't accept an `ORDER BY` of their own, so
+    # the ordering of the reduction has to become the ordering of the window. It
+    # takes precedence, and the keys of the window break the remaining ties.
+    keys = {key.arg for key in _.func.order_by}
+    order_by = _.func.order_by + tuple(key for key in _.order_by if key.arg not in keys)
+    if (
+        _.order_by
+        and order_by != _.order_by
+        and not (_.start is None and _.end is None)
+    ):
+        # the ordering of the window also determines which rows are in the frame
+        raise com.UnsupportedOperationError(
+            f"`{type(_.func).__name__.lower()}` with an `order_by` that differs from "
+            "the ordering of the window is unsupported in a bounded window frame"
+        )
+    return _.copy(func=klass(_.func.arg), order_by=order_by)
 
 
 @replace(p.Alias)
