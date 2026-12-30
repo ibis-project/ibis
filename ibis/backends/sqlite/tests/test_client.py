@@ -110,3 +110,20 @@ def test_create_table_from_in_memory_data(temp):
     con.create_table("foo", pd.DataFrame({"id": [1, 2, 3]}), temp=temp)
 
     assert con.list_tables() == ["foo"]
+
+
+def test_string_find_start_null():
+    con = ibis.sqlite.connect()
+    t = ibis.memtable(
+        {"s": ["hello", None, "world", ""], "start": [1, 1, 1, 1]},
+        schema={"s": "string", "start": "int64"},
+    )
+    assert con.to_pyarrow(t.s.find("l", 1)).to_pylist() == [2, None, 3, -1]
+    assert con.to_pyarrow(t.s.find("x", 1)).to_pylist() == [-1, None, -1, -1]
+    assert con.to_pyarrow(t.s.find(ibis.null("string"), 1)).to_pylist() == [
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert con.to_pyarrow(t.s.find("l", t.start)).to_pylist() == [2, None, 3, -1]
