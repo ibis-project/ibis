@@ -482,6 +482,7 @@ def uses_java_re(t):
                         "exasol",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -511,6 +512,7 @@ def uses_java_re(t):
                         "exasol",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -535,6 +537,7 @@ def uses_java_re(t):
             lambda t: t.string_col.reverse(),
             lambda t: t.string_col.str[::-1],
             id="reverse",
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
         ),
         param(
             lambda t: t.string_col.ascii_str(),
@@ -604,6 +607,7 @@ def uses_java_re(t):
                     "druid",
                     "oracle",
                     "exasol",
+                    "db2",
                 ],
                 raises=com.OperationNotDefinedError,
             ),
@@ -833,6 +837,7 @@ def test_substr_with_null_values(backend, alltypes, df):
         "druid",
         "oracle",
         "databricks",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
 )
@@ -900,6 +905,7 @@ def test_capitalize(con, inp, expected):
     reason="Backend doesn't support arrays",
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_array_string_join(con):
     s = ibis.array(["a", "b", "c"])
     expected = "a,b,c"
@@ -920,6 +926,7 @@ def test_array_string_join(con):
         "sqlite",
         "oracle",
         "flink",
+        "db2",
     ],
     reason="Backend doesn't support arrays",
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
@@ -979,6 +986,7 @@ def test_multiple_subs(con):
     raises=PsycoPg2InternalError,
     reason="Risingwave doesn't have levenshtein() function - backend limitation",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.parametrize(
     "right", ["sitting", ibis.literal("sitting")], ids=["python", "ibis"]
 )
@@ -1023,6 +1031,7 @@ def test_non_match_regex_search_is_false(con):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_re_split(con):
     lit = ibis.literal(",a,,,,c")
     expr = lit.re_split(",+")
@@ -1045,6 +1054,7 @@ def test_re_split(con):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.xfail_version(athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError)
 def test_re_split_column(alltypes):
     expr = alltypes.limit(5).string_col.re_split(r"\d+")
@@ -1067,6 +1077,7 @@ def test_re_split_column(alltypes):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notyet(
     ["clickhouse"],
     raises=ClickHouseDatabaseError,
@@ -1203,7 +1214,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1220,7 +1231,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1237,7 +1248,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1254,7 +1265,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1301,6 +1312,7 @@ def string_temp_table(backend, con):
                         "trino",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -1339,6 +1351,7 @@ def string_temp_table(backend, con):
                         "trino",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
