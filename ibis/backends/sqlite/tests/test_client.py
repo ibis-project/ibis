@@ -110,3 +110,14 @@ def test_create_table_from_in_memory_data(temp):
     con.create_table("foo", pd.DataFrame({"id": [1, 2, 3]}), temp=temp)
 
     assert con.list_tables() == ["foo"]
+
+
+def test_insert_from_expr_keeps_float_modulus():
+    con = ibis.sqlite.connect()
+    t = con.create_table("src", pd.DataFrame({"x": [5.5, 7.25]}))
+    expr = t.select(m=t.x % 2)
+    con.create_table("dst", schema=expr.schema())
+
+    con.insert("dst", expr)
+
+    assert sorted(con.table("dst").execute().m) == [1.25, 1.5]

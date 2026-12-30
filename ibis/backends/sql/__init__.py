@@ -134,6 +134,15 @@ class SQLBackend(BaseBackend):
         self._log(sql)
         return sql
 
+    def _generate_sql(self, query: sge.Expression) -> str:
+        """Generate SQL for `query`, raising where `compile` would."""
+        try:
+            return query.sql(self.dialect, unsupported_level=sg.ErrorLevel.RAISE)
+        except sg.UnsupportedError as e:
+            raise exc.UnsupportedOperationError(
+                f"Operation not supported in {self.name} backend: {e}"
+            ) from e
+
     def _log(self, sql: str) -> None:
         """Log `sql`.
 
@@ -475,7 +484,7 @@ class SQLBackend(BaseBackend):
             target=name, source=obj, db=db, catalog=catalog
         )
 
-        with self._safe_raw_sql(query):
+        with self._safe_raw_sql(self._generate_sql(query)):
             pass
 
     def _get_columns_to_insert(
@@ -503,7 +512,7 @@ class SQLBackend(BaseBackend):
         )
 
         query = sge.insert(
-            expression=self.compile(source),
+            expression=compiler.to_sqlglot(source),
             into=sg.table(target, db=db, catalog=catalog, quoted=quoted),
             columns=[sg.to_identifier(col, quoted=quoted) for col in columns],
             dialect=compiler.dialect,
@@ -615,7 +624,7 @@ class SQLBackend(BaseBackend):
             target=name, source=obj, on=on, db=db, catalog=catalog
         )
 
-        with self._safe_raw_sql(query):
+        with self._safe_raw_sql(self._generate_sql(query)):
             pass
 
     def _build_upsert_from_table(
@@ -677,7 +686,9 @@ class SQLBackend(BaseBackend):
             into=sg.table(target, db=db, catalog=catalog, quoted=quoted).as_(
                 sg.to_identifier(target_alias, quoted=quoted), table=True
             ),
-            using=f"({self.compile(source)}) AS {sg.to_identifier(source_alias, quoted=quoted)}",
+            using=compiler.to_sqlglot(source).subquery(
+                sg.to_identifier(source_alias, quoted=quoted)
+            ),
             on=sge.Paren(
                 this=sg.and_(
                     *(

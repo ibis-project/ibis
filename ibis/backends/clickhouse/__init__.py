@@ -438,7 +438,7 @@ class Backend(SupportsTempTables, SQLBackend, CanCreateDatabase, DirectExampleLo
         query = self._build_insert_from_table(target=name, source=obj, db=database)
         external_tables = self._collect_in_memory_tables(obj, {})
         external_data = self._normalize_external_tables(external_tables)
-        return self.con.command(query.sql(self.dialect), external_data=external_data)
+        return self.con.command(self._generate_sql(query), external_data=external_data)
 
     def raw_sql(
         self,

@@ -1184,7 +1184,7 @@ $$ {defn["source"]} $$"""
         statements = []
         if overwrite:
             statements.append(f"TRUNCATE TABLE {table.sql(dialect)}")
-        statements.append(query.sql(dialect))
+        statements.append(self._generate_sql(query))
 
         statement = ";".join(statements)
         with self._safe_raw_sql(statement):
