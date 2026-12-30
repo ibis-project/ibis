@@ -495,7 +495,9 @@ def test_create_drop_view(ddl_con, temp_view):
 )
 def test_create_drop_view_database(con_create_database, alltypes, include_catalog):
     con = con_create_database
-    expr = alltypes.limit(1)
+    # Drop bool_col: backends without native bool (or that project BIT via IIF)
+    # widen boolean expressions to integer columns when creating views.
+    expr = alltypes.drop("bool_col").limit(1)
 
     with create_and_destroy_db(con) as dbname:
         if include_catalog:
