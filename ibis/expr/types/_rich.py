@@ -49,9 +49,19 @@ def format_values(dtype, values, **fmt_kwargs):
 
 @format_values.register(dt.Map)
 def _(dtype, values, **fmt_kwargs):
-    return _format_nested(
-        [None if v is None else dict(v) for v in values], **fmt_kwargs
-    )
+    # Array, struct, map and JSON keys are unhashable, so those maps
+    # display as (key, value) pairs. Decide from the key type so every
+    # row in the column renders the same way.
+    unhashable_keys = isinstance(dtype.key_type, (dt.Array, dt.Struct, dt.Map, dt.JSON))
+
+    def _to_display(value):
+        if value is None:
+            return None
+        if unhashable_keys:
+            return list(value.items()) if isinstance(value, dict) else list(value)
+        return dict(value)
+
+    return _format_nested([_to_display(v) for v in values], **fmt_kwargs)
 
 
 @format_values.register(dt.GeoSpatial)
