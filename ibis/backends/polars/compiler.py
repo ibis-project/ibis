@@ -536,7 +536,7 @@ _string_unary = {
 @translate.register(ops.StringLength)
 def string_length(op, **kw):
     arg = translate(op.arg, **kw)
-    return arg.str.len_bytes()
+    return arg.str.len_chars()
 
 
 @translate.register(ops.Capitalize)
@@ -576,7 +576,7 @@ def string_replace(op, **kw):
     arg = translate(op.arg, **kw)
     pat = translate(op.pattern, **kw)
     rep = translate(op.replacement, **kw)
-    return arg.str.replace(pat, rep, literal=True)
+    return arg.str.replace_all(pat, rep, literal=True)
 
 
 @translate.register(ops.StartsWith)
@@ -1685,5 +1685,16 @@ def visit_StringFind(op, **kw):
     arg = translate(op.arg, **kw)
     start = translate(op.start, **kw) if op.start is not None else 0
     end = translate(op.end, **kw) if op.end is not None else None
-    expr = arg.str.slice(start, end).str.find(_literal_value(op.substr), literal=True)
-    return pl.when(expr.is_null()).then(-1).otherwise(expr + start)
+    substr = _literal_value(op.substr)
+    sliced = arg.str.slice(start, end)
+    if substr:
+        # `str.find` returns a byte offset, so count the characters before the match
+        parts = sliced.str.splitn(substr, 2)
+        found = parts.struct.field("field_1").is_not_null()
+        index = parts.struct.field("field_0").str.len_chars()
+    else:
+        found = sliced.is_not_null()
+        index = pl.lit(0)
+    return (
+        pl.when(arg.is_null()).then(None).when(found).then(index + start).otherwise(-1)
+    )

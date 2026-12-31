@@ -82,3 +82,33 @@ def test_compile_with_memtable(con):
     t = ibis.memtable({"a": [1, 2, 3], "b": [4, 5, 6]})
     result = con.compile(t)
     assert isinstance(result, pl.LazyFrame)
+
+
+def test_string_replace_replaces_all_occurrences(con):
+    t = ibis.memtable({"s": ["abcabc", "bb", "xyz", None]})
+    expr = t.s.replace("b", "X").name("s")
+    result = con.to_pyarrow(expr).to_pylist()
+    assert result == ["aXcaXc", "XX", "xyz", None]
+
+
+def test_string_length_counts_characters(con):
+    t = ibis.memtable({"s": ["abc", "éaé", "日本語", "", None]})
+    expr = t.s.length().name("n")
+    result = con.to_pyarrow(expr).to_pylist()
+    assert result == [3, 3, 3, 0, None]
+
+
+@pytest.mark.parametrize(
+    ("substr", "start", "expected"),
+    [
+        pytest.param("b", None, [2, -1, 1, -1, None], id="no_start"),
+        pytest.param("b", 3, [4, -1, 4, -1, None], id="start"),
+        pytest.param("é", None, [-1, 0, -1, -1, None], id="multibyte_substr"),
+        pytest.param("", None, [0, 0, 0, 0, None], id="empty_substr"),
+    ],
+)
+def test_string_find_returns_character_index(con, substr, start, expected):
+    t = ibis.memtable({"s": ["日本b語b", "éaé", "abcabc", "", None]})
+    expr = t.s.find(substr, start).name("i")
+    result = con.to_pyarrow(expr).to_pylist()
+    assert result == expected
