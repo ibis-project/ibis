@@ -556,6 +556,21 @@ class SQLGlotCompiler(abc.ABC):
 
     # Concrete API
 
+    @staticmethod
+    def _one_based_subscript(arg: sge.Expression, index: sge.Expression) -> sge.Bracket:
+        """Subscript `arg` with an `index` that is already one-based.
+
+        `offset=1` stops sqlglot from shifting the index by the dialect's index
+        offset, which it does or doesn't do implicitly depending on its version.
+        """
+        return sge.Bracket(this=arg, expressions=[index], offset=1)
+
+    @staticmethod
+    def _plus_one(index: sge.Expression) -> sge.Expression:
+        if isinstance(index, sge.Literal) and index.is_int:
+            return sge.convert(int(index.this) + 1)
+        return index + 1
+
     def if_(self, condition, true, false: sge.Expression | None = None) -> sge.If:
         return sge.If(
             this=sge.convert(condition),

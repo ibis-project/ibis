@@ -641,7 +641,10 @@ $$""".format(
         matches = self.f.regexp_match(arg, pattern)
         return self.if_(
             arg.rlike(sge.paren(pattern, copy=False)),
-            sge.paren(matches, copy=False)[index],
+            # The extra group makes group `index` element `index + 1` of the array
+            self._one_based_subscript(
+                sge.paren(matches, copy=False), self._plus_one(index)
+            ),
             NULL,
         )
 

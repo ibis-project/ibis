@@ -36,3 +36,50 @@ def test_to_sql_knows_every_sql_backend(dialect):
     # every SQL backend's compiler module has to be imported there
     expr = ibis.table({"a": "int64"}, name="t")
     assert ibis.to_sql(expr, dialect=dialect)
+
+
+_t = ibis.table(
+    {"s": "string", "a": "array<int64>", "m": "map<string, int64>"}, name="t"
+)
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expr", "expected"),
+    [
+        pytest.param(
+            "datafusion",
+            _t.s.re_extract(r"(\d+)", 1),
+            "')')[2]",
+            id="datafusion-re_extract",
+        ),
+        pytest.param(
+            "postgres",
+            _t.s.re_extract(r"(\d+)", 1),
+            "')') )[2]",
+            id="postgres-re_extract",
+        ),
+        pytest.param(
+            "clickhouse",
+            _t.s.re_extract(r"(\d+)", 1),
+            "')'))[2]",
+            id="clickhouse-re_extract",
+        ),
+        pytest.param(
+            "clickhouse",
+            _t.a[1],
+            "[CASE WHEN 1 >= 0 THEN 2 ELSE 1 END]",
+            id="clickhouse-array_index",
+        ),
+        pytest.param(
+            "datafusion",
+            _t.m.get("k", 0),
+            """MAP_EXTRACT("t0"."m", 'k')[1]""",
+            id="datafusion-map_get",
+        ),
+    ],
+)
+def test_subscripts_do_not_depend_on_sqlglot_index_offset(dialect, expr, expected):
+    # These subscripts are already one-based, so they must not be shifted again
+    # by sqlglot, whose implicit index offset handling changed in 30.41
+    sql = " ".join(ibis.to_sql(expr.name("x"), dialect=dialect).split())
+    assert expected in sql
