@@ -816,6 +816,11 @@ def test_array_position(con, a, expected_array):
             id="all-non-empty-arrays",
         ),
         param(
+            [[1, 2, 1, 3], [3, 3, 2], [1, 2, 3]],
+            [[1, 1, 3], [3, 3], [1, 3]],
+            id="duplicates-and-order",
+        ),
+        param(
             [[3, 2, None], [None], [42, 2], [2, 2]],
             [[3, None], [None], [42], []],
             id="nested-null",

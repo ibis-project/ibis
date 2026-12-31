@@ -1617,7 +1617,7 @@ def execute_date_delta(op, **kw):
 def execute_array_index(op, **kw):
     arg = translate(op.arg, **kw)
     index = translate(op.index, **kw)
-    return arg.list.get(index)
+    return arg.list.get(index, null_on_oob=True)
 
 
 @translate.register(ops.ArraySlice)
@@ -1656,8 +1656,20 @@ def visit_ArrayContains(op, **kw):
 @translate.register(ops.ArrayRemove)
 def visit_ArrayRemove(op, **kw):
     arg = translate(op.arg, **kw)
-    value = _literal_value(op.other)
-    return arg.list.set_difference(pl.lit([value]))
+    other = translate(op.other, **kw)
+    el = pl.element()
+    if isinstance(op.other, ops.Literal):
+        return arg.list.eval(el.filter(el.ne_missing(other)))
+    if op.arg.dtype.value_type.is_array():
+        # Workaround for https://github.com/pola-rs/polars/issues/17294
+        other = pl.concat_list([pl.struct(_=other)]).list.eval(el.struct.field("_"))
+    # Compute kept indices via the common-supertype list, then gather from `arg`
+    # so kept elements retain their exact dtype and precision.
+    # Pass explicit `el.len()` so `slice` works on Polars 1.0.x.
+    keep = pl.concat_list([other, arg]).list.eval(
+        el.slice(1, el.len()).ne_missing(el.first()).arg_true()
+    )
+    return arg.list.gather(keep)
 
 
 @translate.register(ops.ArrayUnion)
