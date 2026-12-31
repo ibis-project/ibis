@@ -558,6 +558,18 @@ def _memtable_from_pyarrow_table(
 
     if columns is not None:
         assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
+        columns = list(columns)
+        if (provided_col := len(columns)) != (exist_col := data.num_columns):
+            raise ValueError(
+                "Provided `columns` must have an entry for each column in `data`.\n"
+                f"`columns` has {provided_col} elements but `data` has {exist_col} columns."
+            )
+        dupes = [name for name, count in Counter(columns).items() if count > 1]
+        if dupes:
+            raise IbisInputError(
+                f"Duplicate column names found when constructing memtable: {dupes}"
+            )
+        data = data.rename_columns(columns)
         schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
     elif schema is not None:
         data = PyArrowData.convert_table(data, schema)
@@ -614,6 +626,18 @@ def _memtable_from_polars_dataframe(
 
     if columns is not None:
         assert schema is None, "if `columns` is not `None` then `schema` must be `None`"
+        columns = list(columns)
+        if (provided_col := len(columns)) != (exist_col := len(data.columns)):
+            raise ValueError(
+                "Provided `columns` must have an entry for each column in `data`.\n"
+                f"`columns` has {provided_col} elements but `data` has {exist_col} columns."
+            )
+        dupes = [name for name, count in Counter(columns).items() if count > 1]
+        if dupes:
+            raise IbisInputError(
+                f"Duplicate column names found when constructing memtable: {dupes}"
+            )
+        data = data.rename(dict(zip(data.columns, columns)))
         schema = sch.Schema(dict(zip(columns, sch.infer(data).values())))
     return ops.InMemoryTable(
         name=util.gen_name("polars_memtable"),
