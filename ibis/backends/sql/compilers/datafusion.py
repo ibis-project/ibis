@@ -191,7 +191,7 @@ class DataFusionCompiler(SQLGlotCompiler):
             )
         matches = self.f.regexp_match(arg, self.f.concat("(", pattern, ")"))
         # The extra group makes group `index` element `index + 1` of the array
-        return self._one_based_subscript(matches, self._plus_one(index))
+        return self._subscript_verbatim(matches, self._plus_one(index))
 
     def visit_StringFind(self, op, *, arg, substr, start, end):
         if end is not None:
@@ -560,7 +560,7 @@ class DataFusionCompiler(SQLGlotCompiler):
         if op.dtype.is_null():
             return NULL
         # `map_extract` returns a list with the value as its only element
-        value = self._one_based_subscript(self.f.map_extract(arg, key), sge.convert(1))
+        value = self._subscript_verbatim(self.f.map_extract(arg, key), sge.convert(1))
         return self.f.coalesce(value, default)
 
     def visit_MapContains(self, op, *, arg, key):

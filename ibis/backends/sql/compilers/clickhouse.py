@@ -159,7 +159,7 @@ class ClickHouseCompiler(SQLGlotCompiler):
 
     def visit_ArrayIndex(self, op, *, arg, index):
         # Arrays are one-based, and a negative index counts from the end
-        return self._one_based_subscript(
+        return self._subscript_verbatim(
             arg, self.if_(index >= 0, self._plus_one(index), index)
         )
 
@@ -242,7 +242,7 @@ class ClickHouseCompiler(SQLGlotCompiler):
             index = sge.convert(0)
 
         # The extra group makes group `index` element `index + 1` of the array
-        then = self._one_based_subscript(
+        then = self._subscript_verbatim(
             self.f.extractGroups(arg, pattern), self._plus_one(index)
         )
 
@@ -552,7 +552,9 @@ class ClickHouseCompiler(SQLGlotCompiler):
         return self.cast(self.f.tuple(keys, values), op.dtype)
 
     def visit_MapGet(self, op, *, arg, key, default):
-        return self.if_(self.f.mapContains(arg, key), arg[key], default)
+        return self.if_(
+            self.f.mapContains(arg, key), self._subscript_verbatim(arg, key), default
+        )
 
     def visit_ArrayConcat(self, op, *, arg):
         return self.f.arrayConcat(*arg)
