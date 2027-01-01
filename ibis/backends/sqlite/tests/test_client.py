@@ -56,6 +56,32 @@ def test_builtin_agg_udf(con):
     assert result == 0.0
 
 
+def test_argmin_argmax_with_other_aggregates():
+    # SQLite can only pick a bare column from the min or max row if there is a
+    # single min or max in the query and it matches a row.
+    con = ibis.sqlite.connect()
+    t = con.create_table(
+        "t",
+        pd.DataFrame(
+            {"g": list("aabb"), "item": list("wxyz"), "price": [10, 20, 6, 5]}
+        ),
+    )
+    expr = (
+        t.group_by("g")
+        .agg(
+            lowest=t.item.argmin(t.price),
+            highest=t.item.argmax(t.price),
+            filtered=t.item.argmax(t.price, where=t.price > 8),
+            price=t.price.min(),
+        )
+        .order_by("g")
+    )
+    assert con.to_pyarrow(expr).to_pylist() == [
+        {"g": "a", "lowest": "w", "highest": "x", "filtered": "x", "price": 10},
+        {"g": "b", "lowest": "z", "highest": "y", "filtered": None, "price": 5},
+    ]
+
+
 @pytest.mark.parametrize(
     "url, ext",
     [
