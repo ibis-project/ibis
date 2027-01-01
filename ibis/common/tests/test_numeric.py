@@ -53,6 +53,28 @@ def test_normalize_failing(value, precision, scale):
         normalize_decimal(value, precision, scale)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        D("NaN"),
+        D("Infinity"),
+        D("-Infinity"),
+    ],
+)
+@pytest.mark.parametrize("strict", [True, False])
+def test_normalize_decimal_non_finite_with_scale(value, strict):
+    with pytest.raises(TypeError, match="non-finite"):
+        normalize_decimal(value, precision=10, scale=2, strict=strict)
+
+
+def test_normalize_decimal_snan():
+    with pytest.raises(TypeError, match="Unable to construct decimal"):
+        normalize_decimal(D("sNaN"), precision=10, scale=2)
+
+
 def test_normalize_decimal_dont_truncate_precision():
     # test that the decimal context is ignored, 38 is the default precision
     for prec in [10, 30, 38]:

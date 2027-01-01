@@ -19,7 +19,10 @@ def normalize_decimal(
     except InvalidOperation:
         raise TypeError(f"Unable to construct decimal from {value!r}")
 
-    out = out.normalize(context=context)
+    try:
+        out = out.normalize(context=context)
+    except InvalidOperation:
+        raise TypeError(f"Unable to construct decimal from {value!r}")
     components = out.as_tuple()
     n_digits = len(components.digits)
     exponent = components.exponent
@@ -30,6 +33,10 @@ def normalize_decimal(
         )
 
     if scale is not None:
+        if not out.is_finite():
+            raise TypeError(
+                f"Unable to normalize non-finite decimal {value!r} with scale {scale}"
+            )
         if strict and exponent < -scale:
             raise TypeError(
                 f"Normalizing {value} with scale {exponent} to scale -{scale} "
