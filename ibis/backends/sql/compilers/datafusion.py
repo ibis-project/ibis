@@ -189,7 +189,9 @@ class DataFusionCompiler(SQLGlotCompiler):
                 "re_extract `index` expressions must be literals. "
                 "Arbitrary expressions are not supported in the DataFusion backend"
             )
-        return self.f.regexp_match(arg, self.f.concat("(", pattern, ")"))[index]
+        matches = self.f.regexp_match(arg, self.f.concat("(", pattern, ")"))
+        # The extra group makes group `index` element `index + 1` of the array
+        return self._subscript_verbatim(matches, self._plus_one(index))
 
     def visit_StringFind(self, op, *, arg, substr, start, end):
         if end is not None:
@@ -557,7 +559,9 @@ class DataFusionCompiler(SQLGlotCompiler):
     def visit_MapGet(self, op, *, arg, key, default):
         if op.dtype.is_null():
             return NULL
-        return self.f.coalesce(self.f.map_extract(arg, key)[1], default)
+        # `map_extract` returns a list with the value as its only element
+        value = self._subscript_verbatim(self.f.map_extract(arg, key), sge.convert(1))
+        return self.f.coalesce(value, default)
 
     def visit_MapContains(self, op, *, arg, key):
         return self.f.array_has(self.f.map_keys(arg), key)

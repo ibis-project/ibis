@@ -158,7 +158,10 @@ class ClickHouseCompiler(SQLGlotCompiler):
         return self.f.accurateCastOrNull(arg, self.type_mapper.to_string(to))
 
     def visit_ArrayIndex(self, op, *, arg, index):
-        return arg[self.if_(index >= 0, index, index - 1)]
+        # Arrays are one-based, and a negative index counts from the end
+        return self._subscript_verbatim(
+            arg, self.if_(index >= 0, self._plus_one(index), index)
+        )
 
     def visit_ArrayRepeat(self, op, *, arg, times):
         param = sg.to_identifier("_")
@@ -236,9 +239,12 @@ class ClickHouseCompiler(SQLGlotCompiler):
         pattern = self.f.concat("(", pattern, ")")
 
         if index is None:
-            index = 0
+            index = sge.convert(0)
 
-        then = self.f.extractGroups(arg, pattern)[index]
+        # The extra group makes group `index` element `index + 1` of the array
+        then = self._subscript_verbatim(
+            self.f.extractGroups(arg, pattern), self._plus_one(index)
+        )
 
         return self.if_(self.f.notEmpty(then), then, NULL)
 
@@ -546,7 +552,9 @@ class ClickHouseCompiler(SQLGlotCompiler):
         return self.cast(self.f.tuple(keys, values), op.dtype)
 
     def visit_MapGet(self, op, *, arg, key, default):
-        return self.if_(self.f.mapContains(arg, key), arg[key], default)
+        return self.if_(
+            self.f.mapContains(arg, key), self._subscript_verbatim(arg, key), default
+        )
 
     def visit_ArrayConcat(self, op, *, arg):
         return self.f.arrayConcat(*arg)

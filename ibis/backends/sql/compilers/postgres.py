@@ -228,7 +228,7 @@ $$""".format(
             sge.Ordered(this=sge.Order(this=arg, expressions=[key]), desc=desc),
             where=where,
         )
-        return sge.paren(agg, copy=False)[0]
+        return self._subscript_verbatim(sge.paren(agg, copy=False), sge.convert(1))
 
     def visit_ArgMin(self, op, *, arg, key, where):
         return self._argminmax(op, arg=arg, key=key, where=where, desc=False)
@@ -641,7 +641,10 @@ $$""".format(
         matches = self.f.regexp_match(arg, pattern)
         return self.if_(
             arg.rlike(sge.paren(pattern, copy=False)),
-            sge.paren(matches, copy=False)[index],
+            # The extra group makes group `index` element `index + 1` of the array
+            self._subscript_verbatim(
+                sge.paren(matches, copy=False), self._plus_one(index)
+            ),
             NULL,
         )
 

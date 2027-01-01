@@ -556,6 +556,32 @@ class SQLGlotCompiler(abc.ABC):
 
     # Concrete API
 
+    def _subscript_verbatim(
+        self, arg: sge.Expression, index: sge.Expression
+    ) -> sge.Bracket:
+        """Subscript `arg` with `index`, without sqlglot adjusting the offset.
+
+        Setting `offset` to the dialect's `INDEX_OFFSET` keeps the offset delta
+        at zero across sqlglot versions, whether the dialect treats indexes as
+        zero- or one-based and whether `index` is a positional index or a map key.
+        """
+        return sge.Bracket(
+            this=arg, expressions=[index], offset=self.dialect.INDEX_OFFSET
+        )
+
+    @staticmethod
+    def _plus_one(index: sge.Expression) -> sge.Expression:
+        """Add 1 to `index`, folding integer literals to keep the SQL readable."""
+        if isinstance(index, sge.Literal) and index.is_int:
+            return sge.convert(int(index.this) + 1)
+        if (
+            isinstance(index, sge.Neg)
+            and isinstance(index.this, sge.Literal)
+            and index.this.is_int
+        ):
+            return sge.convert(-int(index.this.this) + 1)
+        return index + 1
+
     def if_(self, condition, true, false: sge.Expression | None = None) -> sge.If:
         return sge.If(
             this=sge.convert(condition),
