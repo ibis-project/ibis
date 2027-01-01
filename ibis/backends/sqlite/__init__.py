@@ -640,7 +640,7 @@ class Backend(
 
         dialect = self.dialect
         query = self._build_insert_from_table(target=name, source=obj, catalog=database)
-        insert_stmt = query.sql(dialect)
+        insert_stmt = self._generate_sql(query)
 
         with self.begin() as cur:
             if overwrite:
