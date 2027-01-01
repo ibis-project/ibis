@@ -19,6 +19,7 @@ from ibis.backends.tests.errors import (
     DuckDBParserException,
     ExaQueryError,
     GoogleBadRequest,
+    IbmDb2Error,
     ImpalaHiveServer2Error,
     MySQLOperationalError,
     MySQLProgrammingError,
@@ -303,6 +304,7 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 "flink": decimal.Decimal("1.1"),
                 "polars": decimal.Decimal("1.1"),
                 "databricks": decimal.Decimal("1.1"),
+                "db2": decimal.Decimal("1.1"),
             },
             {
                 "bigquery": "NUMERIC",
@@ -369,7 +371,14 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 "flink": "DECIMAL(38, 9) NOT NULL",
                 "databricks": "decimal(38,9)",
             },
-            marks=[pytest.mark.notimpl(["exasol"], raises=ExaQueryError)],
+            marks=[
+                pytest.mark.notimpl(["exasol"], raises=ExaQueryError),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=IbmDb2Error,
+                    reason="Db2's maximum decimal precision is 31",
+                ),
+            ],
             id="decimal-small",
         ),
         param(
@@ -443,6 +452,11 @@ def test_numeric_literal(con, backend, expr, expected_types):
                     ["materialize"],
                     reason="precision for type numeric must be between 1 and 39",
                     raises=PsycoPgInternalError,
+                ),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=IbmDb2Error,
+                    reason="Db2's maximum decimal precision is 31",
                 ),
             ],
             id="decimal-big",
@@ -522,6 +536,11 @@ def test_numeric_literal(con, backend, expr, expected_types):
                     reason='invalid input syntax for type numeric: "Infinity"',
                     raises=PsycoPgInternalError,
                 ),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal infinity literal (SQL0420N)",
+                ),
             ],
             id="decimal-infinity+",
         ),
@@ -600,6 +619,11 @@ def test_numeric_literal(con, backend, expr, expected_types):
                     reason='invalid input syntax for type numeric: "-Infinity"',
                     raises=PsycoPgInternalError,
                 ),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal infinity literal (SQL0420N)",
+                ),
             ],
             id="decimal-infinity-",
         ),
@@ -676,6 +700,11 @@ def test_numeric_literal(con, backend, expr, expected_types):
                 pytest.mark.notyet(["bigquery"], raises=GoogleBadRequest),
                 pytest.mark.notyet(["exasol"], raises=ExaQueryError),
                 pytest.mark.notyet(["polars"], reason="panic", raises=BaseException),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=Exception,
+                    reason="Db2 rejects the Decimal NaN literal (SQL0420N)",
+                ),
             ],
             id="decimal-NaN",
         ),
@@ -770,6 +799,7 @@ def test_decimal_literal(con, backend, expr, expected_types, expected_result):
 @pytest.mark.notimpl(
     ["singlestoredb"], raises=(SingleStoreDBOperationalError, NotImplementedError)
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_isnan_isinf(
     backend,
     con,
@@ -945,6 +975,11 @@ def test_trig_functions_literals(con, expr, expected):
                     ["materialize"],
                     raises=PsycoPgInternalError,
                     reason='function "atan2" does not exist',
+                ),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=Exception,
+                    reason="Db2 rejects ATAN2(0, 0) with division by zero (SQL0801N)",
                 ),
             ],
         ),
@@ -1401,6 +1436,11 @@ def test_floating_mod(backend, alltypes, df):
     reason="Evaluation error: division by zero",
 )
 @pytest.mark.notimpl(["exasol"], raises=ExaQueryError)
+@pytest.mark.notyet(
+    ["db2"],
+    raises=Exception,
+    reason="Db2 rejects division by zero (SQL0801N)",
+)
 @pytest.mark.xfail_version(duckdb=["duckdb<1.1"])
 def test_divide_by_zero(backend, alltypes, df, column, denominator):
     expr = alltypes[column] / denominator
@@ -1498,6 +1538,7 @@ def test_clip(backend, alltypes, df, ibis_func, pandas_func):
     raises=PyDruidProgrammingError,
     reason="SQL query requires 'MIN' operator that is not supported.",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_histogram(con, alltypes):
     n = 10
     hist = con.execute(alltypes.int_col.histogram(nbins=n).name("hist"))
@@ -1595,6 +1636,7 @@ def test_bitwise_columns(backend, con, alltypes, df, op, left_fn, right_fn):
     ],
 )
 @pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.never(
     ["materialize"],
     raises=AssertionError,
@@ -1632,12 +1674,14 @@ def test_bitwise_shift(backend, alltypes, df, op, left_fn, right_fn):
             lshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
             rshift,
             marks=[
                 pytest.mark.notimpl(["oracle"], raises=OracleDatabaseError),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -1736,6 +1780,9 @@ def test_scalar_round_is_integer(con):
 )
 @pytest.mark.notyet(["exasol"], raises=ExaQueryError)
 @pytest.mark.notimpl(["flink"], raises=NotImplementedError)
+@pytest.mark.notyet(
+    ["db2"], raises=IbmDb2Error, reason="Db2's maximum decimal precision is 31"
+)
 def test_memtable_decimal(con, numbers):
     schema = ibis.schema(dict(numbers=dt.Decimal(38, 9)))
 

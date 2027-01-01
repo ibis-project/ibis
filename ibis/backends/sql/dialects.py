@@ -20,8 +20,10 @@ from sqlglot.dialects import (
     Trino,
 )
 from sqlglot.dialects import ClickHouse as _ClickHouse
-from sqlglot.dialects.dialect import rename_func
+from sqlglot.dialects.dialect import no_ilike_sql, rename_func
 from sqlglot.helper import find_new_name, seq_get
+
+from ibis.backends.sql.compilers._compat import FROM_ARG
 
 
 class ClickHouse(_ClickHouse):
@@ -63,6 +65,117 @@ class DataFusion(Postgres):
 
 with contextlib.suppress(AttributeError):
     DataFusion.Generator.TRANSFORMS[sge.Median] = rename_func("median")
+
+
+def _db2_add_sysdummy(expression: sge.Expr) -> sge.Expr:
+    """Db2 requires a FROM clause on every SELECT."""
+    if isinstance(expression, sge.Select) and not expression.args.get(FROM_ARG):
+        expression.set(
+            FROM_ARG,
+            sge.From(
+                this=sge.Table(
+                    this=sge.to_identifier("SYSDUMMY1"), db=sge.to_identifier("SYSIBM")
+                )
+            ),
+        )
+    return expression
+
+
+class Db2(Postgres):
+    class Generator(Postgres.Generator):
+        LIMIT_FETCH = "FETCH"
+        # Db2 rejects the RECURSIVE keyword (SQL0104N)
+        CTE_RECURSIVE_KEYWORD_REQUIRED = False
+        SUPPORTS_MEDIAN = True
+        MULTI_ARG_DISTINCT = True
+        JSON_KEY_VALUE_PAIR_SEP = " VALUE"
+
+        TYPE_MAPPING = Postgres.Generator.TYPE_MAPPING.copy() | {
+            sge.DataType.Type.INT: "INTEGER",
+            sge.DataType.Type.DOUBLE: "DOUBLE",
+            sge.DataType.Type.NCHAR: "NCHAR",
+            sge.DataType.Type.NVARCHAR: "NVARCHAR",
+            sge.DataType.Type.TEXT: "CLOB",
+            sge.DataType.Type.BINARY: "BINARY",
+            sge.DataType.Type.VARBINARY: "VARBINARY",
+            sge.DataType.Type.TIMESTAMPTZ: "TIMESTAMP",
+            sge.DataType.Type.UUID: "CHAR(36)",
+        }
+
+        TRANSFORMS = Postgres.Generator.TRANSFORMS.copy() | {
+            # Db2 has no SEMI/ANTI JOIN, DISTINCT ON or QUALIFY, and needs a FROM
+            sge.Select: transforms.preprocess(
+                [
+                    transforms.eliminate_semi_and_anti_joins,
+                    transforms.eliminate_qualify,
+                    transforms.eliminate_distinct_on,
+                    _db2_add_sysdummy,
+                ]
+            ),
+            sge.ILike: no_ilike_sql,
+            sge.Round: rename_func("ROUND"),
+            sge.Mod: rename_func("MOD"),
+            sge.Pow: rename_func("POWER"),
+            sge.BitwiseXor: lambda self, e: self.binary(e, "^"),
+            # sqlglot renders these as DAY_OF_WEEK, DAY_OF_YEAR and
+            # DAY_OF_MONTH, which Db2 does not have (SQL0440N)
+            sge.DayOfWeek: lambda self, e: self.func("DAYOFWEEK", e.this),
+            sge.DayOfYear: lambda self, e: self.func("DAYOFYEAR", e.this),
+            sge.DayOfMonth: lambda self, e: self.func("DAYOFMONTH", e.this),
+            sge.RegexpLike: lambda self, e: self.func(
+                "REGEXP_LIKE", e.this, e.expression, e.args.get("flag")
+            ),
+            sge.CurrentDate: lambda *_: "CURRENT DATE",
+            sge.CurrentTime: lambda *_: "CURRENT TIME",
+            sge.CurrentTimestamp: lambda *_: "CURRENT TIMESTAMP",
+            # Db2's own STDDEV stays as written (see Parser.FUNCTIONS); this is the
+            # sample STDDEV that other dialects mean
+            sge.Stddev: rename_func("STDDEV_SAMP"),
+            # CONCAT() takes exactly two arguments in Db2
+            sge.Concat: lambda self, e: (
+                f"({' || '.join(map(self.sql, e.expressions))})"
+            ),
+        }
+
+        def identifier_sql(self, expression: sge.Identifier) -> str:
+            # Db2 rejects unquoted identifiers starting with an underscore
+            # (SQL20521N), such as the _t and _w aliases from eliminate_qualify
+            if not expression.quoted and expression.name.startswith("_"):
+                expression = expression.copy()
+                expression.set("quoted", True)
+            return super().identifier_sql(expression)
+
+        def interval_sql(self, expression: sge.Interval) -> str:
+            # Db2 labeled duration: `(n) DAYS`, not `INTERVAL 'n DAY'`
+            return f"({self.sql(expression, 'this')}) {self.sql(expression, 'unit')}"
+
+        def extract_sql(self, expression: sge.Extract) -> str:
+            this = self.sql(expression, "this")
+            if this.upper() in ("DAYOFWEEK", "DAYOFYEAR"):
+                return f"{this.upper()}({self.sql(expression, 'expression')})"
+            return f"EXTRACT({this} FROM {self.sql(expression, 'expression')})"
+
+        def offset_sql(self, expression: sge.Offset) -> str:
+            return f"{super().offset_sql(expression)} ROWS"
+
+        def cte_sql(self, expression: sge.CTE) -> str:
+            # Db2 requires explicit column names on a recursive CTE (SQL0343N)
+            alias = expression.args.get("alias")
+            with_ = expression.parent
+            if (
+                alias is not None
+                and not alias.args.get("columns")
+                and with_ is not None
+                and with_.args.get("recursive")
+            ):
+                alias.set(
+                    "columns",
+                    [
+                        sge.to_identifier(name, quoted=True)
+                        for name in expression.this.named_selects
+                    ],
+                )
+            return super().cte_sql(expression)
 
 
 class Druid(Postgres):

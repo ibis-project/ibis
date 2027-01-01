@@ -149,6 +149,7 @@ def uses_java_re(t):
                 pytest.mark.notimpl(
                     ["mssql"], raises=PyODBCProgrammingError, reason="incorrect syntax"
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -256,6 +257,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -269,6 +271,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -284,6 +287,7 @@ def uses_java_re(t):
                 pytest.mark.notimpl(
                     ["druid"], reason="No posix support", raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -297,6 +301,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -312,6 +317,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -327,6 +333,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -342,6 +349,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -355,6 +363,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -368,6 +377,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -381,6 +391,7 @@ def uses_java_re(t):
                     ["mysql", "singlestoredb", "mssql", "druid", "exasol"],
                     raises=com.OperationNotDefinedError,
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -395,6 +406,7 @@ def uses_java_re(t):
                 pytest.mark.xfail_version(
                     athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -441,16 +453,19 @@ def uses_java_re(t):
                     raises=com.OperationNotDefinedError,
                     reason="doesn't support `TRANSLATE`",
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
             lambda t: t.string_col.find("a"),
             lambda t: t.string_col.str.find("a"),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="find",
         ),
         param(
             lambda t: t.date_string_col.find("13", 3),
             lambda t: t.date_string_col.str.find("13", 3),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="find_start",
         ),
         param(
@@ -482,6 +497,7 @@ def uses_java_re(t):
                         "exasol",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -511,6 +527,7 @@ def uses_java_re(t):
                         "exasol",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -535,6 +552,7 @@ def uses_java_re(t):
             lambda t: t.string_col.reverse(),
             lambda t: t.string_col.str[::-1],
             id="reverse",
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
         ),
         param(
             lambda t: t.string_col.ascii_str(),
@@ -549,6 +567,7 @@ def uses_java_re(t):
         param(
             lambda t: t.string_col.length(),
             lambda t: t.string_col.str.len().astype("int32"),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="length",
         ),
         param(
@@ -556,6 +575,7 @@ def uses_java_re(t):
                 (1, "abcd"), (2, "ABCD"), else_="dabc"
             ).startswith("abc"),
             lambda t: t.int_col == 1,
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="startswith",
         ),
         param(
@@ -563,31 +583,37 @@ def uses_java_re(t):
                 "bcd"
             ),
             lambda t: t.int_col == 1,
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="endswith",
         ),
         param(
             lambda t: t.date_string_col.startswith("2010-01"),
             lambda t: t.date_string_col.str.startswith("2010-01"),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="startswith-simple",
         ),
         param(
             lambda t: t.date_string_col.endswith("/10"),
             lambda t: t.date_string_col.str.endswith("/10"),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="endswith-simple",
         ),
         param(
             lambda t: t.string_col.strip(),
             lambda t: t.string_col.str.strip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="strip",
         ),
         param(
             lambda t: t.string_col.lstrip(),
             lambda t: t.string_col.str.lstrip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="lstrip",
         ),
         param(
             lambda t: t.string_col.rstrip(),
             lambda t: t.string_col.str.rstrip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="rstrip",
         ),
         param(
@@ -604,6 +630,7 @@ def uses_java_re(t):
                     "druid",
                     "oracle",
                     "exasol",
+                    "db2",
                 ],
                 raises=com.OperationNotDefinedError,
             ),
@@ -612,10 +639,13 @@ def uses_java_re(t):
             lambda t: ibis.literal("-").join(["a", t.string_col, "c"]),
             lambda t: "a-" + t.string_col + "-c",
             id="join",
-            marks=pytest.mark.notimpl(
-                ["exasol"],
-                raises=com.OperationNotDefinedError,
-            ),
+            marks=[
+                pytest.mark.notimpl(
+                    ["exasol"],
+                    raises=com.OperationNotDefinedError,
+                ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
+            ],
         ),
         param(
             lambda t: t.string_col + t.date_string_col,
@@ -656,13 +686,48 @@ def test_string(backend, alltypes, df, result_func, expected_func):
 @pytest.mark.parametrize(
     ("result_func", "expected_func"),
     [
-        param(lambda c: c.substr(2, 3), lambda c: c.str[2:5], id="substr"),
-        param(lambda c: c.substr(2), lambda c: c.str[2:], id="substr-start-only"),
-        param(lambda c: c.left(2), lambda c: c.str[:2], id="left"),
-        param(lambda c: c.right(2), lambda c: c.str[-2:], id="right"),
-        param(lambda c: c[1:3], lambda c: c.str[1:3], id="slice"),
-        param(lambda c: c[2], lambda c: c.str[2], id="positive-index"),
-        param(lambda c: c[-2], lambda c: c.str[-2], id="negative-index"),
+        param(
+            lambda c: c.substr(2, 3),
+            lambda c: c.str[2:5],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="substr",
+        ),
+        param(
+            lambda c: c.substr(2),
+            lambda c: c.str[2:],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="substr-start-only",
+        ),
+        param(
+            lambda c: c.left(2),
+            lambda c: c.str[:2],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="left",
+        ),
+        param(
+            lambda c: c.right(2),
+            lambda c: c.str[-2:],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="right",
+        ),
+        param(
+            lambda c: c[1:3],
+            lambda c: c.str[1:3],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="slice",
+        ),
+        param(
+            lambda c: c[2],
+            lambda c: c.str[2],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="positive-index",
+        ),
+        param(
+            lambda c: c[-2],
+            lambda c: c.str[-2],
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
+            id="negative-index",
+        ),
         param(
             lambda c: c[c.length() - 1 :],
             lambda c: c.str[-1:],
@@ -676,6 +741,7 @@ def test_string(backend, alltypes, df, result_func, expected_func):
                         "Polars does not support columnar argument Subtract(StringLength(date_string_col), 1)"
                     ),
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -691,6 +757,7 @@ def test_string(backend, alltypes, df, result_func, expected_func):
                         "Polars does not support columnar argument Subtract(StringLength(date_string_col), 1)"
                     ),
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(lambda c: c[:], lambda c: c, id="expr_empty_slice"),
@@ -707,6 +774,7 @@ def test_string(backend, alltypes, df, result_func, expected_func):
                         "Polars does not support columnar argument Subtract(StringLength(date_string_col), 1)"
                     ),
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -729,6 +797,7 @@ def test_substring(backend, alltypes, df, result_func, expected_func):
     ["mysql", "singlestoredb", "mssql", "druid", "exasol"],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_re_replace_global(con):
     expr = ibis.literal("aba").re_replace("a", "c")
     result = con.execute(expr)
@@ -736,6 +805,7 @@ def test_re_replace_global(con):
 
 
 @pytest.mark.notimpl(["druid"], raises=ValidationError)
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_substr_with_null_values(backend, alltypes, df):
     table = alltypes.mutate(
         substr_col_null=ibis.cases(
@@ -833,6 +903,7 @@ def test_substr_with_null_values(backend, alltypes, df):
         "druid",
         "oracle",
         "databricks",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
 )
@@ -876,6 +947,7 @@ def test_parse_url(con, result_func, expected):
         param("aBc1dEf", "Abc1def", id="mixed_with_digit"),
     ],
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_capitalize(con, inp, expected):
     s = ibis.literal(inp, type="string")
     expr = s.capitalize()
@@ -900,6 +972,7 @@ def test_capitalize(con, inp, expected):
     reason="Backend doesn't support arrays",
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_array_string_join(con):
     s = ibis.array(["a", "b", "c"])
     expected = "a,b,c"
@@ -920,6 +993,7 @@ def test_array_string_join(con):
         "sqlite",
         "oracle",
         "flink",
+        "db2",
     ],
     reason="Backend doesn't support arrays",
     raises=(com.OperationNotDefinedError, com.UnsupportedBackendType),
@@ -940,6 +1014,7 @@ def test_empty_array_string_join(con):
     ["mssql", "mysql", "singlestoredb", "druid", "exasol"],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_subs_with_re_replace(con):
     expr = ibis.literal("hi").re_replace("i", "a").substitute({"d": "b"}, else_="k")
     result = con.execute(expr)
@@ -979,6 +1054,7 @@ def test_multiple_subs(con):
     raises=PsycoPg2InternalError,
     reason="Risingwave doesn't have levenshtein() function - backend limitation",
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.parametrize(
     "right", ["sitting", ibis.literal("sitting")], ids=["python", "ibis"]
 )
@@ -1023,6 +1099,7 @@ def test_non_match_regex_search_is_false(con):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_re_split(con):
     lit = ibis.literal(",a,,,,c")
     expr = lit.re_split(",+")
@@ -1045,6 +1122,7 @@ def test_re_split(con):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.xfail_version(athena=["sqlglot>=26.29,<26.33.0"], raises=AssertionError)
 def test_re_split_column(alltypes):
     expr = alltypes.limit(5).string_col.re_split(r"\d+")
@@ -1067,6 +1145,7 @@ def test_re_split_column(alltypes):
     ],
     raises=com.OperationNotDefinedError,
 )
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notyet(
     ["clickhouse"],
     raises=ClickHouseDatabaseError,
@@ -1171,25 +1250,32 @@ def string_temp_table(backend, con):
             lambda t: t.string_col.contains("c,"),
             lambda t: t.str.contains("c,"),
             id="contains",
-            marks=pytest.mark.notyet(
-                ["mssql"],
-                raises=PyODBCProgrammingError,
-                reason="need to fulltext index the column!?",
-            ),
+            marks=[
+                pytest.mark.notyet(
+                    ["mssql"],
+                    raises=PyODBCProgrammingError,
+                    reason="need to fulltext index the column!?",
+                ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
+            ],
         ),
         param(
             lambda t: t.string_col.contains("123"),
             lambda t: t.str.contains("123"),
             id="contains_multi",
-            marks=pytest.mark.notyet(
-                ["mssql"],
-                raises=PyODBCProgrammingError,
-                reason="need to fulltext index the column!?",
-            ),
+            marks=[
+                pytest.mark.notyet(
+                    ["mssql"],
+                    raises=PyODBCProgrammingError,
+                    reason="need to fulltext index the column!?",
+                ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
+            ],
         ),
         param(
             lambda t: t.string_col.find("123"),
             lambda t: t.str.find("123"),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="find",
         ),
         param(
@@ -1203,7 +1289,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1220,7 +1306,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1237,7 +1323,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1254,7 +1340,7 @@ def string_temp_table(backend, con):
                     reason="Treats len(🐍) == 2",
                 ),
                 pytest.mark.notyet(
-                    ["impala"],
+                    ["db2", "impala"],
                     raises=AssertionError,
                     reason="Treats len(🐍) == 4 and accented characters as len 2",
                 ),
@@ -1275,6 +1361,7 @@ def string_temp_table(backend, con):
                     raises=AssertionError,
                     reason="Can use lengthUTF8 instead",
                 ),
+                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -1301,6 +1388,7 @@ def string_temp_table(backend, con):
                         "trino",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -1339,6 +1427,7 @@ def string_temp_table(backend, con):
                         "trino",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.OperationNotDefinedError,
                 ),
@@ -1347,16 +1436,19 @@ def string_temp_table(backend, con):
         param(
             lambda t: t.string_col.lstrip(),
             lambda t: t.str.lstrip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="lstrip",
         ),
         param(
             lambda t: t.string_col.rstrip(),
             lambda t: t.str.rstrip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="rstrip",
         ),
         param(
             lambda t: t.string_col.strip(),
             lambda t: t.str.strip(),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="strip",
         ),
         param(

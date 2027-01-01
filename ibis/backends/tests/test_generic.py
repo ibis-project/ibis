@@ -24,6 +24,7 @@ from ibis.backends.tests.errors import (
     ClickHouseDatabaseError,
     ExaQueryError,
     GoogleBadRequest,
+    IbmDb2Error,
     ImpalaHiveServer2Error,
     MySQLProgrammingError,
     OracleDatabaseError,
@@ -164,7 +165,7 @@ def test_scalar_fill_null_nullif(con, expr, expected):
             methodcaller("isnan"),
             marks=[
                 pytest.mark.notimpl(
-                    ["mysql", "singlestoredb", "mssql", "sqlite", "druid"]
+                    ["mysql", "singlestoredb", "mssql", "sqlite", "druid", "db2"]
                 ),
                 pytest.mark.notyet(
                     ["exasol"],
@@ -209,6 +210,7 @@ def test_isna(backend, alltypes, col, value, filt):
                         "bigquery",
                         "clickhouse",
                         "datafusion",
+                        "db2",
                         "duckdb",
                         "impala",
                         "postgres",
@@ -358,6 +360,13 @@ def test_notin(backend, alltypes, sorted_df, column, elements):
             lambda t: t.bool_col ^ t.bool_col,
             lambda df: df.bool_col ^ df.bool_col,
             id="xor",
+            marks=[
+                pytest.mark.notimpl(
+                    ["db2"],
+                    raises=com.OperationNotDefinedError,
+                    reason="DB2 does not support XOR operator",
+                )
+            ],
         ),
     ],
 )
@@ -392,6 +401,7 @@ def test_filter(backend, alltypes, sorted_df, predicate_fn, expected_fn):
     reason="Flink engine does not support generic window clause with no order by",
 )
 # TODO(kszucs): this is not supported at the expression level
+@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_filter_with_window_op(backend, alltypes, sorted_df):
     table = alltypes
     window = ibis.window(group_by=table.id)
@@ -431,7 +441,9 @@ def test_case_where(backend, alltypes, df):
 
 
 # TODO: some of these are notimpl (datafusion) others are probably never
-@pytest.mark.notimpl(["mysql", "singlestoredb", "sqlite", "mssql", "druid", "exasol"])
+@pytest.mark.notimpl(
+    ["mysql", "singlestoredb", "sqlite", "mssql", "druid", "exasol", "db2"]
+)
 @pytest.mark.notyet(
     ["flink"], "NaN is not supported in Flink SQL", raises=NotImplementedError
 )
@@ -779,6 +791,10 @@ def test_table_info(alltypes):
     ["flink"], reason="IOException - Insufficient number of network buffers"
 )
 def test_table_info_large(con):
+    if con.name == "db2":
+        pytest.skip(
+            "Db2 doesn't finish the 129-column UNION ALL that info() builds in 15 minutes"
+        )
     num_cols = 129
     col_names = [f"col_{i}" for i in range(num_cols)]
     t = ibis.memtable({col: [0, 1] for col in col_names})
@@ -798,6 +814,7 @@ def test_table_info_large(con):
         "trino",
         "flink",
         "athena",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
     reason="quantile and mode is not supported",
@@ -961,6 +978,7 @@ def test_table_describe(alltypes, selector, expected_columns):
         "sqlite",
         "athena",
         "materialize",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
     reason="quantile is not supported",
@@ -996,11 +1014,13 @@ def test_table_describe_large(con):
         param(
             (_.string_col.length() * 1).isin([1]),
             lambda df: (df.string_col.str.len() * 1).isin([1]),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="isin_non_empty",
         ),
         param(
             (_.string_col.length() * 1).notin([1]),
             lambda df: ~(df.string_col.str.len() * 1).isin([1]),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="notin_non_empty",
         ),
     ],
@@ -1023,6 +1043,7 @@ def test_isin_notin(backend, alltypes, df, ibis_op, pandas_op):
         param(
             (_.bigint_col + 1).isin(_.string_col.length() + 1),
             lambda df: df.bigint_col.add(1).isin(df.string_col.str.len().add(1)),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="isin_expr",
         ),
         param(
@@ -1033,6 +1054,7 @@ def test_isin_notin(backend, alltypes, df, ibis_op, pandas_op):
         param(
             (_.bigint_col + 1).notin(_.string_col.length() + 1),
             lambda df: ~(df.bigint_col.add(1)).isin(df.string_col.str.len().add(1)),
+            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
             id="notin_expr",
         ),
     ],
@@ -1177,6 +1199,7 @@ def test_exists(batting, awards_players, method_name):
         "druid",
         "oracle",
         "exasol",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
 )
@@ -1429,7 +1452,7 @@ def test_memtable_from_geopandas_dataframe(con, data_dir):
     con.to_pandas(t.limit(2).select("geometry"))
 
 
-@pytest.mark.notimpl(["oracle", "exasol"], raises=com.OperationNotDefinedError)
+@pytest.mark.notimpl(["oracle", "exasol", "db2"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["druid"], raises=AssertionError)
 @pytest.mark.notyet(
     ["impala", "mssql", "mysql", "singlestoredb", "sqlite"],
@@ -1625,6 +1648,11 @@ def test_select_distinct_filter_order_by_commute(backend, alltypes, df, ops):
     raises=com.UnsupportedOperationError,
     reason="first/last requires an order_by",
 )
+@pytest.mark.notimpl(
+    ["db2"],
+    raises=com.OperationNotDefinedError,
+    reason="Db2 does not support first/last aggregation",
+)
 def test_distinct_on_keep(backend, on, keep):
     from ibis import _
 
@@ -1693,6 +1721,11 @@ def test_distinct_on_keep(backend, on, keep):
     raises=com.UnsupportedOperationError,
     reason="keep=None not supported in materialize (doesn't use First aggregate)",
 )
+@pytest.mark.notimpl(
+    ["db2"],
+    raises=com.OperationNotDefinedError,
+    reason="Db2 does not support first aggregation",
+)
 def test_distinct_on_keep_is_none(backend, on):
     from ibis import _
 
@@ -1711,7 +1744,7 @@ def test_distinct_on_keep_is_none(backend, on):
     assert len(result) == len(expected)
 
 
-@pytest.mark.notimpl(["risingwave", "flink", "exasol"])
+@pytest.mark.notimpl(["risingwave", "flink", "exasol", "db2"])
 @pytest.mark.notimpl(
     ["materialize"],
     reason="Hash/digest functions not yet implemented in Materialize backend (could map to encode(digest(...), 'hex')).",
@@ -1774,7 +1807,7 @@ def test_hash(backend, alltypes, dtype):
     assert h1.notnull().all()
 
 
-@pytest.mark.notimpl(["trino", "oracle", "exasol", "snowflake", "athena"])
+@pytest.mark.notimpl(["trino", "oracle", "exasol", "snowflake", "athena", "db2"])
 @pytest.mark.notimpl(
     ["materialize"],
     reason="Hashbytes function not yet implemented in Materialize backend.",
@@ -1826,6 +1859,7 @@ def test_hashbytes(backend, alltypes):
         "risingwave",
         "trino",
         "athena",
+        "db2",
     ]
 )
 @pytest.mark.notimpl(
@@ -1921,6 +1955,11 @@ bool_to_string_notimpl = [
                 ),
                 pytest.mark.notimpl(["pyspark"], raises=AttributeError),
                 pytest.mark.notyet(["oracle"], raises=OracleDatabaseError),
+                pytest.mark.notyet(
+                    ["db2"],
+                    raises=Exception,
+                    reason="Db2 TIME has no fractional seconds (SQL0180N)",
+                ),
             ],
             id="string_to_time_subsecond",
         ),
@@ -1935,7 +1974,15 @@ bool_to_string_notimpl = [
                 pytest.mark.notyet(["bigquery"], raises=GoogleBadRequest),
                 pytest.mark.notimpl(["snowflake"], raises=AssertionError),
                 pytest.mark.never(
-                    ["exasol", "impala", "mssql", "mysql", "singlestoredb", "sqlite"],
+                    [
+                        "exasol",
+                        "impala",
+                        "mssql",
+                        "mysql",
+                        "singlestoredb",
+                        "sqlite",
+                        "db2",
+                    ],
                     reason="backend doesn't support arrays",
                 ),
             ],
@@ -1963,6 +2010,7 @@ bool_to_string_notimpl = [
                         "mysql",
                         "singlestoredb",
                         "sqlite",
+                        "db2",
                     ],
                     reason="backend doesn't support structs",
                 ),
@@ -2079,6 +2127,7 @@ def test_try_cast(con, from_val, to_type, expected):
         "postgres",
         "risingwave",
         "sqlite",
+        "db2",
     ]
 )
 @pytest.mark.notimpl(
@@ -2133,6 +2182,7 @@ def test_try_cast_null(con, from_val, to_type):
         "snowflake",
         "sqlite",
         "exasol",
+        "db2",
     ]
 )
 @pytest.mark.notimpl(
@@ -2161,6 +2211,7 @@ def test_try_cast_table(backend, con):
         "risingwave",
         "sqlite",
         "exasol",
+        "db2",
     ]
 )
 @pytest.mark.notimpl(
@@ -2455,6 +2506,11 @@ def test_static_table_slice(backend, slc, expected_count_fn):
     reason="pyspark and databricks don't support dynamic limit/offset",
 )
 @pytest.mark.notyet(["flink"], reason="flink doesn't support dynamic limit/offset")
+@pytest.mark.notyet(
+    ["db2"],
+    raises=IbmDb2Error,
+    reason="Db2 does not support dynamic ROWS offset",
+)
 def test_dynamic_table_slice(backend, slc, expected_count_fn):
     t = backend.functional_alltypes
 
@@ -2533,6 +2589,11 @@ def test_dynamic_table_slice(backend, slc, expected_count_fn):
     raises=PsycoPgInternalError,
     reason="Materialize doesn't support subqueries in OFFSET clause.",
 )
+@pytest.mark.notyet(
+    ["db2"],
+    raises=IbmDb2Error,
+    reason="Db2 does not support dynamic ROWS offset",
+)
 def test_dynamic_table_slice_with_computed_offset(backend):
     t = backend.functional_alltypes
 
@@ -2607,6 +2668,7 @@ def test_sample_memtable(con, backend):
         "pyspark",
         "databricks",
         "athena",
+        "db2",
     ]
 )
 @pytest.mark.never(
@@ -2904,6 +2966,7 @@ def test_named_literal(con, backend):
         "trino",
         "athena",
         "materialize",
+        "db2",
     ],
     raises=com.OperationNotDefinedError,
     reason="quantile not implemented",
