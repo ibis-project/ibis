@@ -110,3 +110,23 @@ def test_create_table_from_in_memory_data(temp):
     con.create_table("foo", pd.DataFrame({"id": [1, 2, 3]}), temp=temp)
 
     assert con.list_tables() == ["foo"]
+
+
+@pytest.mark.parametrize(
+    ("method", "arg", "pattern", "expected"),
+    [
+        param("startswith", "a%b", "a%", True, id="startswith-percent-match"),
+        param("startswith", "abc", "a%c", False, id="startswith-percent"),
+        param("startswith", "abc", "_", False, id="startswith-underscore"),
+        param("startswith", "abc", "", True, id="startswith-empty"),
+        param("startswith", "a", "abc", False, id="startswith-longer"),
+        param("endswith", "a%b", "%b", True, id="endswith-percent-match"),
+        param("endswith", "abc", "a%c", False, id="endswith-percent"),
+        param("endswith", "abc", "_", False, id="endswith-underscore"),
+        param("endswith", "abc", "", True, id="endswith-empty"),
+        param("endswith", "a", "bca", False, id="endswith-longer"),
+    ],
+)
+def test_startswith_endswith_match_literally(con, method, arg, pattern, expected):
+    expr = getattr(ibis.literal(arg), method)(pattern)
+    assert con.execute(expr) == expected

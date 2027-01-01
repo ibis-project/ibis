@@ -157,10 +157,10 @@ class SQLiteCompiler(SQLGlotCompiler):
         return super().visit_JoinLink(op, **kwargs)
 
     def visit_StartsWith(self, op, *, arg, start):
-        return arg.like(self.f.concat(start, "%"))
+        return self.f.substr(arg, 1, self.f.length(start)).eq(start)
 
     def visit_EndsWith(self, op, *, arg, end):
-        return arg.like(self.f.concat("%", end))
+        return self.f.substr(arg, self.f.length(arg) - self.f.length(end) + 1).eq(end)
 
     def visit_StrRight(self, op, *, arg, nchars):
         return self.f.substr(arg, -nchars, nchars)
