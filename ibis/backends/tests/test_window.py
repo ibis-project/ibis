@@ -9,16 +9,20 @@ from pytest import param
 import ibis
 import ibis.common.exceptions as com
 import ibis.expr.datatypes as dt
+from ibis.backends.tests.conftest import NO_ARRAY_SUPPORT_MARKS
 from ibis.backends.tests.errors import (
     ClickHouseDatabaseError,
+    DatabricksServerOperationError,
     GoogleBadRequest,
     ImpalaHiveServer2Error,
     MySQLOperationalError,
     MySQLProgrammingError,
+    OracleDatabaseError,
     PsycoPg2InternalError,
     Py4JJavaError,
     PyDruidProgrammingError,
     PyODBCProgrammingError,
+    PySparkAnalysisException,
     PySparkPythonException,
     SingleStoreDBOperationalError,
     SnowflakeProgrammingError,
@@ -1342,3 +1346,140 @@ def test_over_with_scalar_group_by(backend, alltypes):
     )
     without_over = alltypes.select(x=alltypes.tinyint_col.sum())
     backend.assert_series_equal(with_over.x.to_pandas(), without_over.x.to_pandas())
+
+
+mark_druid_no_first_last = pytest.mark.notimpl(
+    ["druid"],
+    raises=PyDruidProgrammingError,
+    reason="class org.apache.calcite.plan.RelCompositeTrait cannot be cast to class org.apache.calcite.rel.RelCollation (org.apache.calcite.plan.RelCompositeTrait and org.apache.calcite.rel.RelCollation are in unnamed module of loader 'app')",
+)
+
+
+@pytest.mark.parametrize(
+    "agg,expected",
+    [
+        pytest.param(
+            lambda v: v.first(order_by="orderby"),
+            [2, 2, 4, 4, 4],
+            id="first",
+            marks=mark_druid_no_first_last,
+        ),
+        pytest.param(
+            lambda v: v.last(order_by="orderby"),
+            [1, 1, 5, 5, 5],
+            id="last",
+            marks=mark_druid_no_first_last,
+        ),
+        pytest.param(
+            lambda v: v.collect(order_by="orderby"),
+            [[2, 1], [2, 1], [4, 3, 5], [4, 3, 5], [4, 3, 5]],
+            id="collect",
+            marks=[
+                *NO_ARRAY_SUPPORT_MARKS,
+                pytest.mark.notyet(
+                    ["trino", "athena"],
+                    raises=Exception,
+                    reason="FILTER is not yet supported for window functions",
+                ),
+                pytest.mark.notyet(
+                    ["risingwave"],
+                    raises=PsycoPg2InternalError,
+                    reason="Feature is not yet implemented: `FILTER` is not supported yet",
+                ),
+                pytest.mark.notimpl(
+                    ["flink"],
+                    raises=Exception,
+                    reason="SQL validation failed. From line 1, column 90 to line 1, column 147: OVER must be applied to aggregate function",
+                ),
+            ],
+        ),
+        pytest.param(
+            lambda v: v.cast(str).group_concat(sep=",", order_by="orderby"),
+            ["2,1", "2,1", "4,3,5", "4,3,5", "4,3,5"],
+            id="group_concat",
+            marks=[
+                pytest.mark.notyet(
+                    ["clickhouse"],
+                    raises=ClickHouseDatabaseError,
+                    reason="Expected one of: token, Comma, FROM, PREWHERE, WHERE, GROUP BY, WITH, HAVING, WINDOW, QUALIFY, ORDER BY, LIMIT, OFFSET, FETCH, SETTINGS, UNION, EXCEPT, INTERSECT. (SYNTAX_ERROR)",
+                ),
+                pytest.mark.notyet(
+                    ["impala"],
+                    raises=ImpalaHiveServer2Error,
+                    reason="AnalysisException: Aggregate function 'group_concat(t0.val, ',')' not supported with OVER clause.",
+                ),
+                pytest.mark.notyet(
+                    ["mysql", "mssql"],
+                    raises=Exception,
+                    reason="Don't support 'GROUP_CONCAT() aggregate as window function'",
+                ),
+                pytest.mark.notyet(
+                    ["oracle"],
+                    raises=OracleDatabaseError,
+                    reason="ORDER BY not allowed here",
+                ),
+                pytest.mark.notyet(
+                    ["pyspark"],
+                    raises=PySparkAnalysisException,
+                    reason="compiles to a scalar function wrapping an aggregate, which can't be windowed",
+                ),
+                pytest.mark.notyet(
+                    ["databricks"],
+                    raises=DatabricksServerOperationError,
+                    reason="compiles to a scalar function wrapping an aggregate, which can't be windowed",
+                ),
+                pytest.mark.notyet(
+                    ["trino", "athena"],
+                    raises=Exception,
+                    reason="groupby must be an aggregate expression or appear in GROUP BY clause",
+                ),
+                pytest.mark.notyet(
+                    ["flink"],
+                    raises=Exception,
+                    reason="SQL parse failed. Incorrect syntax near the keyword 'GROUP_CONCAT'",
+                ),
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("spelling", ["group_by_agg", "over_window"])
+def test_order_by_is_hoisted(con, agg, expected, spelling):
+    """If you specify the order_by argument to an agg, it is hoisted to the window."""
+    t = ibis.memtable(
+        [
+            (1, 2, 1),
+            (1, 1, 2),
+            (2, 4, 3),
+            (2, 3, 4),
+            (2, 5, 5),
+        ],
+        schema={"groupby": "int", "orderby": "int", "val": "int"},
+    )
+    if spelling == "group_by_agg":
+        t = t.group_by("groupby").mutate(x=agg(t.val)).order_by("orderby")
+    elif spelling == "over_window":
+        t = t.mutate(x=agg(t.val).over(group_by="groupby")).order_by("orderby")
+    else:
+        raise ValueError(f"Unknown spelling: {spelling}")
+
+    result = con.to_pyarrow(t.x).to_pylist()
+    assert expected == result
+
+
+@mark_druid_no_first_last
+def test_reduction_order_by_takes_precedence_over_window(con):
+    t = ibis.memtable(
+        {"g": [1, 1, 1], "b": [1, 2, 3], "d": [20, 10, 10], "c": [100, 200, 300]}
+    )
+    expr = (
+        t.group_by("g")
+        .order_by(ibis.desc("b"))
+        .mutate(default=t.c.first(), override=t.c.first(order_by="d"))
+    )
+    result = con.to_pyarrow(expr)
+    assert result["default"].to_pylist() == [300] * 3
+    # `d` is tied between two rows, so the window's ordering decides
+    assert result["override"].to_pylist() == [300] * 3
+
+    expr = t.mutate(x=t.c.first(order_by="d").over(order_by="b", group_by="g"))
+    assert con.to_pyarrow(expr.x).to_pylist() == [200] * 3
