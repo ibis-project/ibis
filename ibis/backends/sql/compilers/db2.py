@@ -12,6 +12,9 @@ from ibis.backends.sql.compilers.base import NULL, STAR, SQLGlotCompiler
 from ibis.backends.sql.datatypes import Db2Type
 from ibis.backends.sql.dialects import Db2
 from ibis.backends.sql.rewrites import (
+    FirstValue,
+    LastValue,
+    exclude_unsupported_window_frame_from_ops,
     lower_log2,
     lower_log10,
     lower_sample,
@@ -32,7 +35,7 @@ class Db2Compiler(SQLGlotCompiler):
     }
 
     rewrites = (
-        lower_sample(),
+        exclude_unsupported_window_frame_from_ops | lower_sample(),
         *SQLGlotCompiler.rewrites,
     )
 
@@ -103,8 +106,6 @@ class Db2Compiler(SQLGlotCompiler):
         # hash
         ops.Hash,
         ops.HashBytes,
-        # not yet implemented
-        ops.WindowFunction,
     )
 
     SIMPLE_OPS = {
@@ -119,6 +120,62 @@ class Db2Compiler(SQLGlotCompiler):
     @staticmethod
     def _generate_groups(groups):
         return groups
+
+    @staticmethod
+    def _minimize_spec(op, spec):
+        # Db2 accepts a window frame only on aggregates and FIRST_VALUE,
+        # LAST_VALUE and NTH_VALUE; ranking and shift functions raise a syntax error.
+        if isinstance(func := op.func, ops.Analytic) and not isinstance(
+            func, (ops.First, ops.Last, FirstValue, LastValue, ops.NthValue)
+        ):
+            return None
+        return spec
+
+    def visit_WindowFunction(self, op, *, how, func, start, end, group_by, order_by):
+        name = type(op.func).__name__
+        if isinstance(
+            op.func,
+            (ops.CountDistinct, ops.ApproxCountDistinct, ops.Median, ops.ApproxMedian),
+        ):
+            # Db2 rejects these aggregates inside OVER (SQL0441N, SQL0104N).
+            raise com.OperationNotDefinedError(
+                f"Db2 does not support {name} over a window"
+            )
+        if isinstance(op.func, (ops.Any, ops.All)) and all(
+            isinstance(key.arg, ops.Literal) and key.arg.value is None
+            for key in op.order_by
+        ):
+            # The shared window rewrite gives an unordered Any/All the sort key
+            # `ORDER BY NULL`, which Db2 rejects with an aggregate (SQL0418N).
+            raise com.OperationNotDefinedError(
+                f"Db2 does not support {name} over a window without an order_by"
+            )
+        if any(
+            key.find(ops.RandomScalar, filter=ops.Value)
+            for key in (*op.group_by, *op.order_by)
+        ):
+            # Db2 rejects a non-deterministic function in a window's ORDER BY
+            # or PARTITION BY (SQL0583N). `filter=ops.Value` stops the search
+            # at a scalar subquery, which Db2 accepts.
+            raise com.OperationNotDefinedError(
+                f"Db2 does not support {name} over a window partitioned or "
+                "ordered by a random value"
+            )
+        window = super().visit_WindowFunction(
+            op,
+            how=how,
+            func=func,
+            start=start,
+            end=end,
+            group_by=group_by,
+            order_by=order_by,
+        )
+        if isinstance(op.func, (ops.CumeDist, ops.PercentRank)):
+            # ibm_db fails on DECFLOAT values of 37 or more characters (CLI0111E, or the
+            # rows are silently dropped), so cast to DOUBLE.
+            # See https://github.com/ibmdb/python-ibmdb/issues/1075.
+            return self.cast(window, dt.float64)
+        return window
 
     def visit_Pi(self, op):
         # Db2 11.5 has no PI(); ACOS(-1) works on 11.5 and 12.1.

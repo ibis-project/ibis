@@ -146,7 +146,15 @@ def test_from_connection_turns_autocommit_on():
 @pytest.mark.parametrize(
     ("make_expr", "expected"),
     [
+        pytest.param(
+            lambda t: t.x / t.x.sum(), [0.1, 0.2, 0.3, 0.4], id="divide_by_sum"
+        ),
         pytest.param(lambda t: t.x / t.y, [0.5] * 4, id="divide_columns"),
+        pytest.param(
+            lambda t: t.x.cast("decimal(31, 6)") / t.x.cast("decimal(31, 6)").sum(),
+            [0.1, 0.2, 0.3, 0.4],
+            id="decimal_divide_by_sum",
+        ),
         pytest.param(
             lambda t: t.x.cast("decimal(31, 2)") / t.y.cast("decimal(10, 4)"),
             [0.5] * 4,
@@ -228,6 +236,48 @@ def test_cast_timestamp_to_string(con):
         "2020-01-31 10:11:12.000000",
         None,
     ]
+
+
+_RANDOM_T = ibis.table({"x": "int", "y": "int"}, name="t")
+_RANDOM_U = ibis.table({"z": "int"}, name="u")
+_RANDOM_SUBQUERY = _RANDOM_U.filter(ibis.random() < 0.5).z.count().as_scalar()
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        pytest.param({"order_by": ibis.random() + 1}, id="order_by_nested"),
+        pytest.param(
+            {"group_by": ibis.random(), "order_by": _RANDOM_T.y}, id="group_by"
+        ),
+    ],
+)
+def test_window_keyed_by_random_is_not_defined(window):
+    # Db2 rejects RANDOM() in a window's ORDER BY or PARTITION BY (SQL0583N).
+    expr = _RANDOM_T.select(c=ibis.ntile(2).over(**window))
+    with pytest.raises(com.OperationNotDefinedError, match="by a random value"):
+        ibis.to_sql(expr, dialect="db2")
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        pytest.param(
+            _RANDOM_T.select(
+                c=(_RANDOM_T.x + ibis.random()).sum().over(order_by=_RANDOM_T.y)
+            ),
+            id="window_argument",
+        ),
+        pytest.param(
+            _RANDOM_T.select(
+                c=ibis.ntile(2).over(order_by=_RANDOM_SUBQUERY),
+            ),
+            id="scalar_subquery_in_window_order_by",
+        ),
+    ],
+)
+def test_random_outside_a_window_key_still_compiles(expr):
+    assert "RANDOM()" in ibis.to_sql(expr, dialect="db2")
 
 
 def test_select_without_from_uses_sysdummy():
@@ -388,6 +438,26 @@ def test_create_table_dataframe_uses_explicit_schema(con, temp_table):
     result = con.table(temp_table).execute()
     assert len(result) == 2
     assert result["name"].isna().all()
+
+
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        pytest.param(
+            ibis.percent_rank, lambda k, n: (k - 1) / (n - 1), id="percent_rank"
+        ),
+        pytest.param(ibis.cume_dist, lambda k, n: k / n, id="cume_dist"),
+    ],
+)
+def test_ratio_window_functions_return_every_row(con, func, expected):
+    # ibm_db can't fetch long DECFLOAT values such as 1/999; the compiler casts them.
+    n = 999
+    t = ibis.memtable({"x": list(range(1, n + 1))})
+    result = con.execute(t.mutate(r=func().over(order_by=t.x)).order_by("x"))
+    assert len(result) == n
+    assert result["r"].tolist() == pytest.approx(
+        [expected(k, n) for k in range(1, n + 1)]
+    )
 
 
 def test_boolean_reductions(con):
