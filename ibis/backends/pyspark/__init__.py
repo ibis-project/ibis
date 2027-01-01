@@ -733,7 +733,7 @@ class Backend(
             replace=overwrite,
             expression=self.compile(obj),
         )
-        self._register_in_memory_tables(obj)
+        self._run_pre_execute_hooks(obj)
         with self._safe_raw_sql(src):
             pass
         return self.table(name, database=database)

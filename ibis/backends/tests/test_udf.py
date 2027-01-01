@@ -8,6 +8,7 @@ import ibis.common.exceptions as com
 from ibis import _, udf
 from ibis.backends.tests.errors import Py4JJavaError, PySparkPythonException
 from ibis.conftest import IS_SPARK_REMOTE
+from ibis.util import gen_name
 
 no_python_udfs = mark.notimpl(
     [
@@ -57,6 +58,44 @@ def test_udf(batting):
     )
     result = expr.execute()
     assert not result.empty
+
+
+@no_python_udfs
+@mark.notyet(["datafusion"], raises=NotImplementedError)
+@mark.parametrize(
+    "method",
+    [
+        param(
+            "create_table",
+            marks=mark.notimpl(
+                ["flink"],
+                raises=com.IbisError,
+                reason="can only create a table from in-memory data",
+            ),
+        ),
+        param(
+            "create_view",
+            marks=mark.notimpl(
+                ["flink"],
+                raises=Py4JJavaError,
+                reason="doesn't register the UDFs of a view's expression",
+            ),
+        ),
+    ],
+)
+def test_udf_in_ddl(con, batting, method):
+    # defined here so that nothing has registered it with the backend yet
+    @udf.scalar.python
+    def num_vowels(s: str) -> int:
+        return sum(map(s.lower().count, "aeiou"))
+
+    expr = batting.limit(10).select(n=num_vowels(batting.playerID))
+    name = gen_name("udf_in_ddl")
+    created = getattr(con, method)(name, expr)
+    try:
+        assert created.n.min().execute() >= 0
+    finally:
+        getattr(con, method.replace("create", "drop"))(name)
 
 
 @no_python_udfs
