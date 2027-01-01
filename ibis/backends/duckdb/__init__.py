@@ -60,6 +60,27 @@ _UDF_INPUT_TYPE_MAPPING = {
 }
 
 
+def _keeps_duckdb_type(native: pa.DataType, target: pa.DataType) -> bool:
+    """Whether record batches keep DuckDB's type `native` instead of `target`.
+
+    DuckDB's type is kept where casting it to `target` could fail: pyarrow can't
+    cast intervals or unions, and a decimal with more decimal places than
+    `target`, as in some decimal products, can't be cast without losing digits.
+    """
+    import pyarrow as pa
+
+    if pa.types.is_union(native) or native == pa.month_day_nano_interval():
+        return True
+    if pa.types.is_decimal(native):
+        return pa.types.is_decimal(target) and native.scale > target.scale
+    # look inside lists, structs and maps, which have no fields in common with
+    # other types
+    return any(
+        _keeps_duckdb_type(native.field(i).type, target.field(i).type)
+        for i in range(min(native.num_fields, target.num_fields))
+    )
+
+
 class _Settings:
     def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
         self.con = con
@@ -1367,10 +1388,43 @@ class Backend(
     ) -> pa.ipc.RecordBatchReader:
         """Return a stream of record batches.
 
-        The returned `RecordBatchReader` contains a cursor with an unbounded lifetime.
+        It's best to use the returned `RecordBatchReader` as a context manager,
+        so that it is closed if the loop reading it exits early:
 
-        For analytics use cases this is usually nothing to fret about. In some cases you
-        may need to explicit release the cursor.
+        ```python
+        with con.to_pyarrow_batches(expr) as reader:
+            for batch in reader:
+                ...
+        ```
+
+        You can also use the reader without a `with` block, but then you risk
+        errors or unexpected results if you don't read all of it. From DuckDB
+        2.0, for example, other queries on the connection raise until the reader
+        is closed or deleted.
+
+        With pyarrow older than 17 and DuckDB 2.0 or later, closing the reader
+        may not release the result, so `del reader` too. We recommend pyarrow 17
+        or later to avoid this.
+
+        Don't run another query on the same connection while reading. Before
+        DuckDB 2.0 that silently truncates the reader's results, and from 2.0
+        the other query raises an error. A `with` block can't help with either.
+        Before 2.0 the query only runs at the first read. Other queries run before
+        then are safe, though the results include any writes they make, and
+        errors from your query are raised at that read.
+        Passing the reader back to the same connection, e.g. with
+        `con.con.register`, can hang. To write while reading, use a new cursor
+        of the connection, or a separate connection. A cursor sees the same
+        tables, except temporary ones.
+
+        ```python
+        writer = ibis.duckdb.from_connection(con.con.cursor())
+        ```
+
+        Batches have the types that `to_pyarrow` returns, except for columns
+        holding an interval, a union, or a decimal with more decimal places than
+        the type of `expr`, as for some decimal products. Those keep DuckDB's
+        type. `reader.schema` reports the types of the batches.
 
         Parameters
         ----------
@@ -1386,26 +1440,67 @@ class Backend(
         import pyarrow as pa
         import pyarrow_hotfix  # noqa: F401
 
-        self._run_pre_execute_hooks(expr)
-        table = expr.as_table()
-        sql = self.compile(table, limit=limit, params=params)
+        from ibis.backends.duckdb.converter import DuckDBPyArrowData
+
+        table_expr = expr.as_table()
+        relation = self._to_duckdb_relation(table_expr, params=params, limit=limit)
+
+        def fetch():
+            # DuckDB 1.5 deprecated `fetch_arrow_reader`. Using `self` here also
+            # keeps the connection open until a deferred read
+            if vparse(self.version) >= vparse("1.5"):
+                return relation.to_arrow_reader(chunk_size)
+            return relation.fetch_arrow_reader(chunk_size)
 
         if vparse(self.version) >= vparse("2"):
-            # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
-            result = self.con.sql(sql)
-
-            def batch_producer(rel):
-                yield from rel.to_arrow_reader(chunk_size)
-
+            # an open reader blocks other queries, and closing it ends the query
+            reader = fetch()
         else:
-            result = self.raw_sql(sql)
+            # another query silently empties DuckDB's reader, so don't make it
+            # until the first read
+            def batches():
+                yield from fetch()
 
-            def batch_producer(cur):
-                yield from cur.fetch_record_batch(rows_per_batch=chunk_size)
+            # a false filter gives the reader's types without running the query
+            empty = relation.filter("false").to_arrow_table()
+            # the filter renames columns that differ only by case
+            empty = empty.rename_columns(relation.columns)
+            reader = pa.ipc.RecordBatchReader.from_batches(empty.schema, batches())
 
-        return pa.ipc.RecordBatchReader.from_batches(
-            expr.as_table().schema().to_pyarrow(), batch_producer(result)
+        # DuckDB's Arrow types don't always match the ibis schema, e.g. an
+        # integer sum is a HUGEINT
+        ibis_schema = table_expr.schema()
+        schema = pa.schema(
+            [
+                field.with_type(native.type)
+                if _keeps_duckdb_type(native.type, field.type)
+                else field
+                for field, native in zip(ibis_schema.to_pyarrow(), reader.schema)
+            ]
         )
+        if reader.schema == schema:
+            return reader
+
+        try:
+            # closing this also closes DuckDB's reader, which ends the query
+            return reader.cast(schema)
+        except (AttributeError, pa.ArrowTypeError, pa.ArrowNotImplementedError):
+            # pyarrow < 16 has no `cast`, and it can't cast every column
+            pass
+
+        def cast_batches():
+            for batch in reader:
+                columns = [
+                    column
+                    if column.type == field.type
+                    else DuckDBPyArrowData.convert_column(column, dtype)
+                    for column, field, dtype in zip(
+                        batch.columns, schema, ibis_schema.types
+                    )
+                ]
+                yield pa.RecordBatch.from_arrays(columns, schema=schema)
+
+        return pa.ipc.RecordBatchReader.from_batches(schema, cast_batches())
 
     def to_pyarrow(
         self,
