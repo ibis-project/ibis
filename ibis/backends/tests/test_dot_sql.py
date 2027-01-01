@@ -360,6 +360,33 @@ def test_bare_minimum(alltypes, df, ftname_raw):
     assert expr.to_pandas().iat[0, 0] == len(df)
 
 
+def test_table_dot_sql_explicit_schema(con, alltypes, df, monkeypatch):
+    def fail_inference(*_args, **_kwargs):
+        raise AssertionError("schema inference should not be called")
+
+    monkeypatch.setattr(con, "_get_sql_string_view_schema", fail_inference)
+
+    derived = alltypes.filter(alltypes.int_col > 0).alias("ft_filtered")
+    expr = derived.sql(
+        'SELECT "string_col", CAST(COUNT(*) AS BIGINT) AS "n" FROM "ft_filtered" GROUP BY "string_col"',
+        schema={"string_col": "string", "n": "int64"},
+        dialect="duckdb",
+    )
+
+    assert expr.schema() == ibis.schema({"string_col": "string", "n": "int64"})
+
+    result = expr.to_pandas().set_index("string_col").sort_index()
+    expected = (
+        df.loc[df.int_col > 0]
+        .groupby("string_col")
+        .size()
+        .reset_index(name="n")
+        .set_index("string_col")
+        .sort_index()
+    )
+    tm.assert_frame_equal(result, expected)
+
+
 def test_embedded_cte(alltypes, ftname_raw):
     sql = f'WITH "x" AS (SELECT * FROM "{ftname_raw}") SELECT * FROM "x"'
     expr = alltypes.sql(sql, dialect="duckdb")

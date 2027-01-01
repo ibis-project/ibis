@@ -62,3 +62,37 @@ def test_memoize_insert_sort_key(con, snapshot):
     assert result.count("airlines") == 1
 
     snapshot.assert_match(result, "repr.txt")
+
+
+def test_table_sql_explicit_schema_skips_inference(con, monkeypatch):
+    def fail_inference(*_args, **_kwargs):
+        raise AssertionError("schema inference should not be called")
+
+    monkeypatch.setattr(con, "_get_sql_string_view_schema", fail_inference)
+
+    t = con.table("airlines")
+    query = "SELECT carrier, count(*) AS n FROM foo GROUP BY 1"
+    expected_schema = ibis.schema({"carrier": "string", "n": "int64"})
+
+    expr_from_dict = t.alias("foo").sql(
+        query, schema={"carrier": "string", "n": "int64"}
+    )
+    expr_from_schema = t.alias("foo").sql(query, schema=expected_schema)
+
+    assert expr_from_dict.schema() == expected_schema
+    assert expr_from_schema.schema() == expected_schema
+    assert expr_from_dict.equals(expr_from_schema)
+
+
+def test_table_sql_explicit_schema_on_unbound_table():
+    t = ibis.table({"a": "int64", "b": "string"}, name="src")
+    derived = t.filter(t.a > 0).alias("filtered")
+    expr = derived.sql(
+        "SELECT b, count(*) AS n FROM filtered GROUP BY b",
+        schema={"b": "string", "n": "int64"},
+    )
+
+    assert expr.schema() == ibis.schema({"b": "string", "n": "int64"})
+    sql = ibis.to_sql(expr, dialect="duckdb")
+    assert "filtered" in sql
+    assert "SELECT" in sql

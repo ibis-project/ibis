@@ -4003,13 +4003,25 @@ class Table(Expr, FixedTextJupyterMixin):
         """
         return ops.AliasedRelation(parent=self, name=alias).to_expr()
 
-    def sql(self, query: str, /, *, dialect: str | None = None) -> ir.Table:
+    def sql(
+        self,
+        query: str,
+        /,
+        *,
+        schema: IntoSchema | None = None,
+        dialect: str | None = None,
+    ) -> ir.Table:
         '''Run a SQL query against a table expression.
 
         Parameters
         ----------
         query
             Query string
+        schema
+            Optional schema of the query result. If not provided, Ibis will
+            infer the schema using the backend. Anything that
+            [`ibis.schema()`](./schemas.qmd#ibis.schema) can consume is
+            accepted.
         dialect
             Optional string indicating the dialect of `query`. Defaults to the
             backend's native dialect.
@@ -4089,21 +4101,29 @@ class Table(Expr, FixedTextJupyterMixin):
         [`Table.alias`](#ibis.expr.types.relations.Table.alias)
         '''
         op = self.op()
-        backend = self._find_backend()
+        backend = None
 
         if dialect is not None:
             # only transpile if dialect was passed
+            backend = self._find_backend()
             query = backend._transpile_sql(query, dialect=dialect)
 
-        if isinstance(op, ops.AliasedRelation):
-            name = op.name
-            expr = op.parent.to_expr()
+        if schema is None:
+            if backend is None:
+                backend = self._find_backend()
+            if isinstance(op, ops.AliasedRelation):
+                name = op.name
+                expr = op.parent.to_expr()
+            else:
+                name = util.gen_name("sql_query")
+                expr = self
+            resolved_schema = backend._get_sql_string_view_schema(
+                name=name, table=expr, query=query
+            )
         else:
-            name = util.gen_name("sql_query")
-            expr = self
+            resolved_schema = sch.schema(schema)
 
-        schema = backend._get_sql_string_view_schema(name=name, table=expr, query=query)
-        node = ops.SQLStringView(parent=self.op(), query=query, schema=schema)
+        node = ops.SQLStringView(parent=op, query=query, schema=resolved_schema)
         return node.to_expr()
 
     def to_pandas(
