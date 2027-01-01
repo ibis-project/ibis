@@ -1139,6 +1139,27 @@ def test_first_last(backend):
     backend.assert_frame_equal(result, expected)
 
 
+@pytest.mark.notimpl(["druid", "athena"], raises=com.TableNotFound)
+@pytest.mark.parametrize(("how", "expected"), [("first", 2), ("last", 0)])
+@pytest.mark.parametrize(
+    "windowed",
+    [
+        param(lambda t, agg: t.mutate(res=agg.over(group_by="g")), id="over"),
+        param(lambda t, agg: t.group_by("g").mutate(res=agg), id="group_by"),
+        param(
+            # the ordering of the reduction takes precedence
+            lambda t, agg: t.mutate(res=agg.over(group_by="g", order_by="x")),
+            id="over_order_by",
+        ),
+    ],
+)
+def test_first_last_order_by(backend, how, expected, windowed):
+    t = backend.win
+    agg = getattr(t.x, how)(order_by="y")
+    result = windowed(t, agg).res.to_pyarrow()
+    assert result.to_pylist() == [expected] * 5
+
+
 @pytest.mark.notyet(
     ["bigquery"], raises=GoogleBadRequest, reason="not supported by BigQuery"
 )
