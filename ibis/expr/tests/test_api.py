@@ -160,6 +160,53 @@ def test_memtable_column_names_match_schema():
     assert t.op().data.to_frame().columns.tolist() == ["a", "b"]
 
 
+def test_memtable_pyarrow_columns_rename():
+    pa = pytest.importorskip("pyarrow")
+    pytest.importorskip("duckdb")
+
+    source = pa.table({"a": [1, 2], "b": [10, 20]})
+    t = ibis.memtable(source, columns=iter(["b", "a"]))
+    assert t.columns == ("b", "a")
+    assert t.op().data.to_pyarrow(t.schema()).column_names == ["b", "a"]
+
+    con = ibis.duckdb.connect()
+    assert con.to_pyarrow(t.select("b")).to_pylist() == [{"b": 1}, {"b": 2}]
+    assert con.to_pyarrow(t.filter(t.b == 1).select("b", "a")).to_pylist() == [
+        {"b": 1, "a": 10}
+    ]
+
+    with pytest.raises(ValueError, match="Provided `columns` must have an entry"):
+        ibis.memtable(source, columns=["only_one"])
+
+    with pytest.raises(IbisInputError, match="Duplicate column names"):
+        ibis.memtable(source, columns=["x", "x"])
+
+
+def test_memtable_polars_columns_rename():
+    pl = pytest.importorskip("polars")
+    pytest.importorskip("duckdb")
+
+    for source in (
+        pl.DataFrame({"a": [1, 2], "b": [10, 20]}),
+        pl.LazyFrame({"a": [1, 2], "b": [10, 20]}),
+    ):
+        t = ibis.memtable(source, columns=iter(["b", "a"]))
+        assert t.columns == ("b", "a")
+        assert t.op().data.to_polars(t.schema()).columns == ["b", "a"]
+
+        for con in (ibis.duckdb.connect(), ibis.polars.connect()):
+            assert con.to_pyarrow(t.select("b")).to_pylist() == [{"b": 1}, {"b": 2}]
+            assert con.to_pyarrow(t.filter(t.b == 1).select("b", "a")).to_pylist() == [
+                {"b": 1, "a": 10}
+            ]
+
+    with pytest.raises(ValueError, match="Provided `columns` must have an entry"):
+        ibis.memtable(pl.DataFrame({"a": [1], "b": [10]}), columns=["only_one"])
+
+    with pytest.raises(IbisInputError, match="Duplicate column names"):
+        ibis.memtable(pl.DataFrame({"a": [1], "b": [10]}), columns=["x", "x"])
+
+
 @pytest.mark.parametrize(
     "op",
     [
