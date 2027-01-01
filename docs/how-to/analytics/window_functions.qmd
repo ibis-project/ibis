@@ -1,0 +1,227 @@
+# Window functions
+
+Window functions compute a value for each row using other rows from the same
+table, without collapsing those rows into a single result. They are useful for
+running totals, moving averages, ranking, comparing a row with the previous or
+next row, and similar calculations.
+
+In Ibis, most expressions can be turned into a window function by calling
+`.over()` on them, or by creating a window with `ibis.window()` and passing it
+to `.over()`.
+
+## Setup
+
+```{python}
+import datetime
+
+import ibis
+
+orders = ibis.memtable(
+    {
+        "account": ["A", "A", "A", "A", "B", "B", "B"],
+        "order_date": [
+            datetime.date(2024, 1, 1),
+            datetime.date(2024, 1, 2),
+            datetime.date(2024, 1, 4),
+            datetime.date(2024, 1, 7),
+            datetime.date(2024, 1, 1),
+            datetime.date(2024, 1, 3),
+            datetime.date(2024, 1, 4),
+        ],
+        "amount": [10, 20, 30, 40, 5, 15, 25],
+    }
+)
+```
+
+A window specification has three main parts:
+
+- `group_by` (`PARTITION BY` in SQL): compute independently within each group
+  or partition. This is where a table's grouping columns go, not the columns
+  you want to aggregate.
+- `order_by` (`ORDER BY` in SQL): order rows within each partition. This is
+  required for running calculations, lag/lead, and ranking.
+- A frame (`ROWS` or `RANGE` in SQL): which rows around the current row are
+  included. Frames are inclusive.
+
+If no frame is given, the window covers the entire partition.
+
+## Aggregate functions over a window
+
+Any reduction can be used as a window function. Here `amount.mean().over(...)`
+compares each order with its account's average order amount:
+
+```{python}
+orders.mutate(
+    account_avg=orders.amount.mean().over(group_by=orders.account),
+    amount_vs_account_avg=(
+        orders.amount - orders.amount.mean().over(group_by=orders.account)
+    ),
+)
+```
+
+The same works for `sum`, `count`, `min`, `max`, and other reductions. The
+shortcut `.over(group_by=..., order_by=...)` is equivalent to constructing a
+window with `ibis.window(group_by=..., order_by=...)` and passing it to
+`.over()`.
+
+## Ordering and cumulative windows
+
+Adding `order_by` lets you compute running values. Ibis provides convenient
+methods for common cumulative calculations:
+
+```{python}
+orders.mutate(
+    running_total=orders.amount.cumsum(
+        group_by=orders.account, order_by=orders.order_date
+    ),
+    running_average=orders.amount.cummean(
+        group_by=orders.account, order_by=orders.order_date
+    ),
+)
+```
+
+`Value.cummin()`, `Value.cummax()`, `BooleanValue.cumany()`, and
+`BooleanValue.cumall()` work similarly. They are equivalent to using
+`ibis.cumulative_window(group_by=..., order_by=...)`, which is a `ROWS` frame
+from the start of the partition through the current row.
+
+## ROWS versus RANGE frames
+
+The two frame kinds answer different questions:
+
+- A `ROWS` frame counts physical rows. `preceding=2` means "the previous two
+  rows", regardless of their values.
+- A `RANGE` frame measures values of the `order_by` expression. With a date or
+  timestamp `order_by`, `preceding=ibis.interval(days=2)` means "rows whose
+  date is within the previous two days", even if some dates are missing.
+
+Both kinds accept `preceding`, `following`, and explicit `rows`/`range`
+bounds. `None` means unbounded, and `0` means the current row. For example:
+
+```{python}
+# The current row and the two rows before it
+last_three_rows = ibis.rows_window(
+    preceding=2,
+    following=0,
+    group_by=orders.account,
+    order_by=orders.order_date,
+)
+
+# The current row and all rows with dates in the previous two days
+last_three_days = ibis.range_window(
+    preceding=ibis.interval(days=2),
+    following=0,
+    group_by=orders.account,
+    order_by=orders.order_date,
+)
+
+orders.mutate(
+    rolling_3_observations=orders.amount.sum().over(last_three_rows),
+    rolling_3_days=orders.amount.sum().over(last_three_days),
+).order_by(["account", "order_date"])
+```
+
+Because order A is missing January 3, the two windows produce different
+results even though both are "three" wide:
+
+| account | order_date | amount | rolling_3_observations | rolling_3_days |
+|---------|------------|--------|------------------------|----------------|
+| A       | 2024-01-01 | 10     | 10                     | 10             |
+| A       | 2024-01-02 | 20     | 30                     | 30             |
+| A       | 2024-01-04 | 30     | 60                     | 50             |
+| A       | 2024-01-07 | 40     | 90                     | 40             |
+| B       | 2024-01-01 | 5      | 5                      | 5              |
+| B       | 2024-01-03 | 15     | 20                     | 20             |
+| B       | 2024-01-04 | 25     | 45                     | 40             |
+
+At January 4, the `ROWS` window includes A's rows from January 1, 2, and 4
+(60), while the `RANGE` window only includes January 2 and January 4 (50).
+At January 7, the `ROWS` window still includes A's three most recent
+observations (20 + 30 + 40 = 90), while the `RANGE` window only includes
+January 7 (40). Grouping by `account` keeps each account's running total
+separate.
+
+Some helpers cover common frame shapes:
+
+- `ibis.trailing_rows_window(2, ...)` is a `ROWS` frame with `preceding=2` and
+  `following=0`.
+- `ibis.trailing_range_window(ibis.interval(days=2), ...)` is a `RANGE` frame
+  with `preceding=ibis.interval(days=2)` and `following=0`.
+- `ibis.cumulative_window(...)` is a `ROWS` frame from the start of the
+  partition through the current row.
+- `ibis.window(rows=(None, 0), ...)` and `ibis.window(range=(None, 0), ...)`
+  express the same unbounded-to-current-row frame explicitly.
+
+::: {.callout-note}
+`ROWS` and `RANGE` only differ when there is more than one row to include.
+When `order_by` has duplicate values, `RANGE` treats all rows with the same
+ordering value as peers and includes them together. `ROWS` includes one
+physical row at a time, so its result can depend on an unspecified tie order.
+Add a unique tie-breaker to `order_by` if row order must be deterministic.
+:::
+
+## Ranking and value functions
+
+Functions that only make sense in a window are available directly in Ibis or
+as methods on columns:
+
+```{python}
+orders.mutate(
+    row_number=ibis.row_number().over(
+        group_by=orders.account, order_by=orders.order_date
+    ),
+    rank=ibis.rank().over(order_by=orders.amount),
+    dense_rank=ibis.dense_rank().over(order_by=orders.amount),
+    previous_amount=orders.amount.lag().over(
+        group_by=orders.account, order_by=orders.order_date
+    ),
+    next_amount=orders.amount.lead().over(
+        group_by=orders.account, order_by=orders.order_date
+    ),
+)
+```
+
+Common window-only functions include:
+
+- `ibis.row_number()`: sequential row number within each partition, starting
+  at 0 in Ibis.
+- `Value.rank()`, `Value.dense_rank()`, `Value.percent_rank()`, and
+  `Value.cume_dist()`: ranking and distribution functions.
+- `Value.ntile(n)`: assign rows to `n` approximately equal buckets.
+- `Value.lag(offset, default)` and `Value.lead(offset, default)`: access a
+  value from a previous or following row.
+- `Value.first()`, `Value.last()`, and `Value.nth(n)`: access the first, last,
+  or `n`th value in the window, optionally with `order_by`.
+
+For example, a top-N operation per group is a filter on a partitioned row
+number:
+
+```{python}
+(
+    orders.mutate(
+        rn=ibis.row_number().over(
+            group_by=orders.account, order_by=ibis.desc(orders.amount)
+        )
+    )
+    .filter(orders.rn < 2)
+)
+```
+
+## Inspecting the generated SQL
+
+Window expressions are compiled to standard `OVER (...)` SQL clauses:
+
+```{python}
+ibis.to_sql(
+    orders.mutate(
+        rolling_3_days=orders.amount.sum().over(last_three_days),
+    )
+)
+```
+
+Not every backend supports every window function or frame, and interval-based
+`RANGE` windows in particular vary across engines. See the
+[backend support matrix](../../backends/support/matrix.qmd) for details.
+
+For a full example of using window functions to fill missing values, see
+[Forward and backward fill data using window functions](../timeseries/ffill_bfill_w_window.qmd).
