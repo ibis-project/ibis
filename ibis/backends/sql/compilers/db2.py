@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import string
+
 import sqlglot as sg
 import sqlglot.expressions as sge
 
@@ -24,6 +26,7 @@ class Db2Compiler(SQLGlotCompiler):
     type_mapper = Db2Type
 
     LOWERED_OPS = {
+        ops.Capitalize: None,
         ops.Log2: lower_log2,
         ops.Log10: lower_log10,
     }
@@ -101,21 +104,6 @@ class Db2Compiler(SQLGlotCompiler):
         ops.Hash,
         ops.HashBytes,
         # not yet implemented
-        ops.Capitalize,
-        ops.EndsWith,
-        ops.LStrip,
-        ops.RStrip,
-        ops.RegexExtract,
-        ops.RegexReplace,
-        ops.StartsWith,
-        ops.StrRight,
-        ops.StringContains,
-        ops.StringFind,
-        ops.StringJoin,
-        ops.StringLength,
-        ops.Strip,
-        ops.Substring,
-        ops.Translate,
         ops.DateDelta,
         ops.DateDiff,
         ops.DateTruncate,
@@ -131,6 +119,7 @@ class Db2Compiler(SQLGlotCompiler):
 
     SIMPLE_OPS = {
         ops.ApproxMedian: "median",
+        ops.RegexReplace: "regexp_replace",
     }
 
     @staticmethod
@@ -222,9 +211,64 @@ class Db2Compiler(SQLGlotCompiler):
             return self.f.ln(arg) / self.f.ln(sge.convert(2))
         return self.f.ln(arg) / self.f.ln(base)
 
+    def visit_StringContains(self, op, *, haystack, needle, **kwargs):
+        return self.f.anon.locate(needle, haystack) > 0
+
+    def visit_EndsWith(self, op, *, arg, end, **kwargs):
+        # RIGHT/LENGTH treat the value literally, so % and _ need no escaping.
+        return sge.Right(this=arg, expression=sge.Length(this=end)).eq(end)
+
+    def visit_StartsWith(self, op, *, arg, start, **kwargs):
+        # LEFT/LENGTH treat the value literally, so % and _ need no escaping.
+        return sge.Left(this=arg, expression=sge.Length(this=start)).eq(start)
+
+    @staticmethod
+    def _char_units():
+        # Db2 string functions count bytes by default (STRING_UNITS SYSTEM);
+        # CODEUNITS32 counts characters.
+        return sge.Var(this="CODEUNITS32")
+
+    def visit_StringLength(self, op, *, arg):
+        return self.f.anon.character_length(arg, self._char_units())
+
+    def visit_Substring(self, op, *, arg, start, length):
+        if isinstance(op.length, ops.Literal) and (value := op.length.value) < 0:
+            raise com.IbisInputError(
+                f"Length parameter must be a non-negative value; got {value}"
+            )
+        units = self._char_units()
+        start += 1
+        start = self.if_(
+            start >= 1, start, start + self.f.anon.character_length(arg, units)
+        )
+        if length is None:
+            return self.f.substring(arg, start)
+        return self.f.substring(arg, start, length)
+
+    def visit_StrRight(self, op, *, arg, nchars):
+        # RIGHT pads with blanks when nchars exceeds the string length.
+        units = self._char_units()
+        nchars = self.f.least(nchars, self.f.anon.character_length(arg, units))
+        return self.f.anon.right(arg, nchars, units)
+
     def visit_Atan2(self, op, *, left, right):
         # Db2 takes the x coordinate first: ATAN2(x, y).
         return self.f.atan2(right, left)
+
+    def visit_Translate(self, op, *, arg, from_str, to_str):
+        # Db2 takes the replacement characters before the ones to replace:
+        # TRANSLATE(string, to, from).
+        return self.f.translate(arg, to_str, from_str)
+
+    def visit_StringFind(self, op, *, arg, substr, start, end, **kwargs):
+        # LOCATE is 1-based and Ibis is 0-based; the `one_to_zero_index` rewrite
+        # converts the result, so only `start` is shifted here.
+        start = sge.convert(1) if start is None else start + sge.convert(1)
+        return self.f.anon.locate(substr, arg, start, self._char_units())
+
+    def visit_RegexExtract(self, op, *, arg, pattern, index, **kwargs):
+        # REGEXP_SUBSTR(source, pattern, start, occurrence, flags, group)
+        return self.f.anon.regexp_substr(arg, pattern, 1, 1, "", index)
 
     def visit_Arbitrary(self, op, *, arg, where):
         # Db2 has no ANY_VALUE or FIRST aggregate; MIN ignores NULLs and is
@@ -301,6 +345,41 @@ class Db2Compiler(SQLGlotCompiler):
         if where is not None:
             arg = self.if_(where, arg, NULL)
         return self.f.listagg(arg, sep)
+
+    def visit_Capitalize(self, op, *, arg):
+        # The default SUBSTR(s, 2, LENGTH(s)) pads with blanks on VARCHAR columns,
+        # raises SQL0138N on literals and counts bytes. SUBSTRING counts characters
+        # and returns the rest when the length is omitted.
+        units = self._char_units()
+        first = self.f.substring(arg, 1, 1)
+        rest = self.f.substring(arg, 2)
+        return self.if_(
+            self.f.anon.character_length(arg, units) < 2,
+            self.f.upper(arg),
+            sge.DPipe(this=self.f.upper(first), expression=self.f.lower(rest)),
+        )
+
+    # Db2's TRIM removes a single character; LTRIM/RTRIM take a set. `f.anon`
+    # keeps sqlglot from parsing them into `exp.Trim` (rendered as TRIM).
+    def visit_Strip(self, op, *, arg):
+        return self.f.anon.rtrim(
+            self.f.anon.ltrim(arg, string.whitespace), string.whitespace
+        )
+
+    def visit_LStrip(self, op, *, arg):
+        return self.f.anon.ltrim(arg, string.whitespace)
+
+    def visit_RStrip(self, op, *, arg):
+        return self.f.anon.rtrim(arg, string.whitespace)
+
+    def visit_StringJoin(self, op, *, arg, sep):
+        # Db2 has no CONCAT_WS, and `||` returns NULL if any operand is NULL. Prefix
+        # each non-NULL operand with the separator and drop the first one. All-NULL
+        # input gives '' and a NULL separator gives NULL, as with CONCAT_WS.
+        terms = [
+            self.if_(a.is_(NULL), sge.convert(""), self.f.concat(sep, a)) for a in arg
+        ]
+        return self.f.anon.substr(self.f.concat(*terms), self.f.length(sep) + 1)
 
     def visit_NonNullLiteral(self, op, *, value, dtype):
         if dtype.is_array() or dtype.is_struct() or dtype.is_map():

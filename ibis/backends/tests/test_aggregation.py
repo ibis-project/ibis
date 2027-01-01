@@ -1854,7 +1854,6 @@ def test_value_counts_on_expr(backend, alltypes, df):
 
 
 @pytest.mark.xfail_version(datafusion=["datafusion==42"])
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_group_by_expr(backend, con):
     expr = (
         ibis.memtable(
