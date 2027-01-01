@@ -113,10 +113,7 @@ def test_date_extract(backend, alltypes, df, attr, expr_fn):
         ),
         "hour",
         "minute",
-        pytest.param(
-            "second",
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
-        ),
+        "second",
     ],
 )
 def test_timestamp_extract(backend, alltypes, df, attr):
@@ -216,12 +213,7 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
         param(methodcaller("day"), 1, id="day"),
         param(methodcaller("hour"), 14, id="hour"),
         param(methodcaller("minute"), 48, id="minute"),
-        param(
-            methodcaller("second"),
-            5,
-            marks=[pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)],
-            id="second",
-        ),
+        param(methodcaller("second"), 5, id="second"),
         param(
             methodcaller("millisecond"),
             359,
@@ -240,7 +232,6 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
                 pytest.mark.notimpl(
                     ["druid", "oracle", "exasol"], raises=com.OperationNotDefinedError
                 ),
-                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -253,7 +244,6 @@ mark_notyet_risingwave_14670 = pytest.mark.notyet(
                     raises=com.OperationNotDefinedError,
                 ),
                 mark_notyet_risingwave_14670,
-                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -483,6 +473,7 @@ def test_timestamp_extract_week_of_year(backend, alltypes, df):
                         "druid",
                         "databricks",
                         "athena",
+                        "db2",
                     ],
                     raises=com.UnsupportedOperationError,
                 ),
@@ -491,7 +482,6 @@ def test_timestamp_extract_week_of_year(backend, alltypes, df):
                     raises=Py4JJavaError,
                     reason="nanoseconds not supported in truncation",
                 ),
-                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -502,7 +492,6 @@ def test_timestamp_extract_week_of_year(backend, alltypes, df):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_timestamp_truncate(backend, alltypes, df, ibis_unit, pandas_unit):
     expr = alltypes.timestamp_col.truncate(ibis_unit).name("tmp")
 
@@ -546,7 +535,6 @@ def test_timestamp_truncate(backend, alltypes, df, ibis_unit, pandas_unit):
     strict=False,
 )
 @pytest.mark.notimpl(["druid"], raises=com.OperationNotDefinedError)
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_date_truncate(backend, alltypes, df, unit):
     expr = alltypes.timestamp_col.date().truncate(unit).name("tmp")
 
@@ -924,7 +912,6 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
                     reason="pyarrow.lib.ArrowInvalid: Casting from duration[us] to duration[s] would lose data",
                 ),
                 sqlite_without_ymd_intervals,
-                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
         param(
@@ -960,7 +947,6 @@ timestamp_value = pd.Timestamp("2018-01-01 18:18:18")
                     raises=AssertionError,
                     reason="apparent over/underflow",
                 ),
-                pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError),
             ],
         ),
     ],
@@ -1613,7 +1599,6 @@ def test_string_as_time(backend, alltypes):
 @pytest.mark.notimpl(["druid", "oracle"], raises=com.OperationNotDefinedError)
 @pytest.mark.notimpl(["exasol"], raises=com.OperationNotDefinedError)
 @mark_notyet_risingwave_14670
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_scalar(con, date, expected_index, expected_day):
     expr = ibis.literal(date).cast(dt.date)
     result_index = con.execute(expr.day_of_week.index().name("tmp"))
@@ -1631,7 +1616,6 @@ def test_day_of_week_scalar(con, date, expected_index, expected_day):
 )
 @pytest.mark.notimpl(["oracle", "exasol", "druid"], raises=com.OperationNotDefinedError)
 @mark_notyet_risingwave_14670
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_column(backend, alltypes, df):
     expr = alltypes.timestamp_col.day_of_week
 
@@ -1666,7 +1650,6 @@ def test_day_of_week_column(backend, alltypes, df):
     ],
 )
 @pytest.mark.notimpl(["oracle", "druid"], raises=com.OperationNotDefinedError)
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_day_of_week_column_group_by(
     backend, alltypes, df, day_of_week_expr, day_of_week_pandas
 ):
@@ -2469,7 +2452,6 @@ def test_cast_string_to_timestamp_keeps_default_precision(con):
     reason="Streaming database does not guarantee row order without ORDER BY",
     strict=False,
 )
-@pytest.mark.notimpl(["db2"], raises=com.OperationNotDefinedError)
 def test_delta(con, start, end, unit, expected):
     expr = end.delta(start, unit=unit)
     assert con.execute(expr) == expected
