@@ -513,12 +513,6 @@ class PostgresType(SqlglotType):
         {
             # "vector": dt.Unknown(sge.DataType(this=typecode.VECTOR)),
             # "tsvector": dt.unknown,
-            "line": dt.linestring,
-            "line[]": dt.Array(dt.linestring),
-            "polygon": dt.polygon,
-            "polygon[]": dt.Array(dt.polygon),
-            "point": dt.point,
-            "point[]": dt.Array(dt.point),
             "macaddr": dt.macaddr,
             "macaddr[]": dt.Array(dt.macaddr),
             "macaddr8": dt.macaddr,

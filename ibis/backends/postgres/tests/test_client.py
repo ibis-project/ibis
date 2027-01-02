@@ -168,9 +168,6 @@ def test_create_and_drop_table(con, temp_table, params):
             ("integer", dt.int32),
             ("text", dt.string),
             ("json", dt.json),
-            ("point", dt.point),
-            ("polygon", dt.polygon),
-            ("line", dt.linestring),
             ("real", dt.float32),
             ("double precision", dt.float64),
             ("macaddr", dt.macaddr),
@@ -202,6 +199,35 @@ def test_get_schema_from_query(con, pg_type, expected_type):
     expected_schema = ibis.schema(dict(x=expected_type, y=dt.Array(expected_type)))
     result_schema = con._get_schema_using_query(f"SELECT x, y FROM {name}")
     assert result_schema == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("pg_type", "value"),
+    [
+        param("point", "(1,2)", id="point"),
+        param("line", "{1,2,3}", id="line"),
+        param("polygon", "((0,0),(1,1),(1,0))", id="polygon"),
+    ],
+)
+def test_native_geometric_types(con, pg_type, value):
+    # these are builtin postgres types, not postgis ones, so they can't be
+    # passed to postgis functions such as `ST_AsEWKB`
+    name = gen_name(f"native_{pg_type}")
+    with con._safe_raw_sql(
+        f"CREATE TEMP TABLE {name} (id INT, geo {pg_type}, geos {pg_type}[])"
+    ):
+        pass
+    with con._safe_raw_sql(
+        f"INSERT INTO {name} VALUES (1, '{value}', ARRAY['{value}'::{pg_type}])"
+    ):
+        pass
+
+    t = con.table(name)
+    assert t.schema().geospatial == ()
+    assert t.geo.type().is_unknown()
+
+    assert t.execute().to_dict("records") == [{"id": 1, "geo": value, "geos": [value]}]
+    assert t.select("id", "geo").to_pyarrow().to_pylist() == [{"id": 1, "geo": value}]
 
 
 @pytest.mark.parametrize("col", ["search", "simvec"])
