@@ -158,6 +158,14 @@ class Backend(
 
         schema = table.schema()
         df = pd.DataFrame.from_records(rows, columns=schema.names, coerce_float=True)
+        for i, (name, dtype) in enumerate(schema.items()):
+            # `coerce_float` rounds the decimals that psycopg returns for numeric
+            # columns and sums of bigints, so take the exact values from the rows
+            if df[name].dtype.kind == "f" and (
+                dtype.is_decimal() or (dtype.is_integer() and not df[name].hasnans)
+            ):
+                exact = pd.Series([row[i] for row in rows], dtype="object")
+                df[name] = exact.where(df[name].notna())
         df = PostgresPandasData.convert_table(df, schema)
         return expr.__pandas_result__(df)
 

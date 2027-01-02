@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import os
 import string
+from decimal import Decimal
 from urllib.parse import quote_plus
 
 import hypothesis as h
@@ -76,6 +77,42 @@ def test_simple_aggregate_execute(alltypes):
     d = alltypes.double_col.sum()
     v = d.execute()
     assert isinstance(v, float)
+
+
+@pytest.fixture
+def large_numbers(con):
+    # a float can't hold the largest value of either column
+    return con.sql(
+        """
+        SELECT * FROM (VALUES
+            ('a', 9007199254740992, 12345678901234567890.123),
+            ('a', 1, NULL),
+            ('b', NULL, 0.5)
+        ) AS t (key, i, d)
+        """
+    )
+
+
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        param(lambda t: t.d.max(), Decimal("12345678901234567890.123"), id="numeric"),
+        # the sum of a bigint column is numeric in postgres
+        param(lambda t: t.i.sum(), 9007199254740993, id="bigint-sum"),
+    ],
+)
+def test_execute_keeps_all_digits(large_numbers, func, expected):
+    assert func(large_numbers).execute() == expected
+
+
+def test_execute_large_numbers_next_to_null(large_numbers):
+    result = large_numbers.order_by("d").d.execute()
+    assert result[:2].tolist() == [Decimal("0.5"), Decimal("12345678901234567890.123")]
+    assert pd.isna(result[2])
+
+    # pandas has no null for numpy integers, so these stay floats
+    sums = large_numbers.group_by("key").agg(i=lambda t: t.i.sum()).order_by("key")
+    tm.assert_series_equal(sums.i.execute(), pd.Series([2.0**53, None], name="i"))
 
 
 def test_list_tables(con):
