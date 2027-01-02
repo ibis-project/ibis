@@ -388,3 +388,23 @@ def test_condition_reused_as_sort_key(snapshot):
     sql = ibis.to_sql(expr, dialect="mssql")
 
     snapshot.assert_match(sql, "out.sql")
+
+
+def test_embedded_cte_with_the_name_of_a_table(con):
+    # the CTE can only go at the top level, where it would hide the table
+    cte = con.sql("WITH [astronauts] AS (SELECT 1 AS [id]) SELECT * FROM [astronauts]")
+    expr = cte.join(con.tables.astronauts, "id")
+
+    with pytest.raises(com.UnsupportedOperationError, match="hide the table"):
+        expr.execute()
+
+    # a qualified name still refers to the table
+    expr = cte.join(con.table("astronauts", database="dbo"), "id")
+    assert len(expr["name"].execute()) == 1
+
+    # and so does a name in a CTE that comes before it
+    names = con.sql(
+        "WITH [x] AS (SELECT [id], [name] FROM [astronauts]) SELECT * FROM [x]"
+    )
+    expr = names.join(cte, "id")
+    assert len(expr["name"].execute()) == 1
