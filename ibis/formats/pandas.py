@@ -27,16 +27,19 @@ if TYPE_CHECKING:
     import pyarrow as pa
     from pandas.api.extensions import ExtensionDtype
 
-PANDAS_LT_3 = vparse(pd.__version__) < vparse("3")
-_DEFAULT_DATETIME_RESOLUTION = "ns" if PANDAS_LT_3 else "us"
+PANDAS_GE_3 = vparse(pd.__version__) >= vparse("3")
+_DEFAULT_DATETIME_RESOLUTION = "us" if PANDAS_GE_3 else "ns"
 
 geospatial_supported = _find_spec("geopandas") is not None
 
 
 def _infer_string() -> bool:
-    # pandas >= 3.0 infers strings by default; pandas >= 3.1 deprecates future.infer_string
-    # and emits Pandas4Warning when accessed.
-    return not PANDAS_LT_3 or bool(pd.options.future.infer_string)
+    # pandas >= 3.0 infers strings by default; pandas >= 3.1 deprecates
+    # future.infer_string and emits Pandas4Warning when accessed.
+    # pandas < 2.1 lacks the option and raises OptionError (an AttributeError).
+    return PANDAS_GE_3 or bool(
+        getattr(getattr(pd.options, "future", None), "infer_string", False)
+    )
 
 
 class PandasType(NumpyType):
