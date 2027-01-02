@@ -108,6 +108,8 @@ class PyArrowType(TypeMapper):
             return dt.Map(key_dtype, value_dtype, nullable=nullable)
         elif pa.types.is_dictionary(typ):
             return cls.to_ibis(typ.value_type)
+        elif hasattr(pa, "JsonType") and isinstance(typ, pa.JsonType):
+            return dt.JSON(nullable=nullable)
         elif (
             isinstance(typ, pa.ExtensionType)
             and type(typ).__module__ == "geoarrow.types.type_pyarrow"
@@ -275,7 +277,7 @@ class PyArrowData(DataMapper):
     @classmethod
     def infer_column(cls, column: Sequence) -> dt.DataType:
         """Infer the ibis type of a sequence."""
-        if isinstance(column, pa.Array):
+        if isinstance(column, (pa.Array, pa.ChunkedArray)):
             return PyArrowType.to_ibis(column.type)
 
         try:
