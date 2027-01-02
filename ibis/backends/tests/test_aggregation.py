@@ -1213,10 +1213,11 @@ def test_approx_median(alltypes):
     # Ref: https://materialize.com/docs/transform-data/patterns/percentiles/
     raises=com.OperationNotDefinedError,
 )
-def test_median(alltypes, df):
-    expr = alltypes.double_col.median()
+@pytest.mark.parametrize("column", ["double_col", "int_col"])
+def test_median(alltypes, df, column):
+    expr = alltypes[column].median()
     result = expr.execute()
-    expected = df.double_col.median()
+    expected = df[column].median()
     assert result == expected
 
 

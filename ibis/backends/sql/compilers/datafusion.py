@@ -60,7 +60,6 @@ class DataFusionCompiler(SQLGlotCompiler):
         ops.BitXor: "bit_xor",
         ops.Cot: "cot",
         ops.ExtractMicrosecond: "extract_microsecond",
-        ops.Median: "median",
         ops.StringLength: "character_length",
         ops.RegexSplit: "regex_split",
         ops.EndsWith: "ends_with",
@@ -465,6 +464,13 @@ class DataFusionCompiler(SQLGlotCompiler):
             cond = arg.is_(sg.not_(NULL, copy=False))
             where = cond if where is None else sge.And(this=cond, expression=where)
         return self.agg.last_value(arg, where=where, order_by=order_by)
+
+    def visit_Median(self, op, *, arg, where):
+        # the median of integers is an integer in DataFusion, so the average of
+        # the two middle values loses its fraction
+        if op.arg.dtype.is_integer():
+            arg = self.cast(arg, op.dtype)
+        return self.agg.median(arg, where=where)
 
     def visit_ArgMin(self, op, *, arg, key, where):
         return self.agg.first_value(arg, where=where, order_by=[sge.Ordered(this=key)])
