@@ -31,7 +31,7 @@ services:
         - CMD
         - mariadb-admin
         - ping
-    image: mariadb:12.3.3
+    image: mariadb:12.3.4
     ports:
       - 3306:3306
     networks:
