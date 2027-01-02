@@ -518,3 +518,28 @@ def test_basic_enum_schema_inference(con, converter):
     t = con.table(name)
     assert t.e.type() == dt.string
     assert set(converter(t.e)) == {"a", "b"}
+
+
+def test_create_database_force():
+    con = ibis.duckdb.connect()
+    dbname = gen_name("dbname")
+    con.create_database(dbname)
+    con.create_table("t", schema={"a": "int"}, database=dbname)
+
+    with pytest.raises(duckdb.CatalogException):
+        con.create_database(dbname)
+
+    con.create_database(dbname, force=True)
+    assert con.list_tables(database=dbname) == ["t"]
+
+
+def test_drop_database_force():
+    con = ibis.duckdb.connect()
+    dbname = gen_name("dbname")
+    con.create_database(dbname)
+    con.drop_database(dbname)
+
+    with pytest.raises(duckdb.CatalogException):
+        con.drop_database(dbname)
+
+    con.drop_database(dbname, force=True)
