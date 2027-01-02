@@ -303,11 +303,13 @@ class Backend(SQLBackend, CanCreateDatabase, NoExampleLoader):
         data = df.itertuples(index=False, name=None)
 
         def process_item(item: Any):
-            """Handle inserting timestamps with timezones."""
+            """Handle inserting dates and timestamps with timezones."""
             if isinstance(item, datetime.datetime):
                 if item.tzinfo is not None:
                     item = item.tz_convert("UTC").tz_localize(None)
                 return item.isoformat(sep=" ", timespec="milliseconds")
+            if isinstance(item, datetime.date):
+                return item.isoformat()
             return item
 
         rows = (tuple(map(process_item, row)) for row in data)

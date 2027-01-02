@@ -1355,6 +1355,16 @@ def test_memtable_construct_from_pyarrow_c_stream(con):
     assert res.equals(table)
 
 
+def test_memtable_construct_from_polars_with_dates(con):
+    pl = pytest.importorskip("polars")
+
+    date = datetime.date(2020, 1, 1)
+    t = ibis.memtable(pl.DataFrame({"d": [date, None, datetime.date(2021, 2, 3)]}))
+
+    assert con.execute(t.filter(t.d == date).count()) == 1
+    assert con.execute(t.filter(t.d.isnull()).count()) == 1
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_memtable_construct_from_polars(backend, con, lazy):
     pl = pytest.importorskip("polars")
