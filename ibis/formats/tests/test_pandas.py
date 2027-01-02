@@ -498,3 +498,21 @@ def test_schema_doesnt_match_input_columns():
     schema = sch.Schema({"a": "int64", "b": "int64"})
     with pytest.raises(ValueError, match="schema names don't match"):
         PandasData.convert_table(df, schema)
+
+
+def test_pandas_infer_string_no_warning():
+    assert PandasType.to_ibis(pd.StringDtype()) == dt.String()
+    assert PandasType.from_ibis(dt.string) == pd.Series(dtype="str").dtype
+
+
+def test_pandas_infer_string_missing_option(monkeypatch):
+    from types import SimpleNamespace
+
+    class _MissingOption:
+        def __getattr__(self, name):
+            raise pd.errors.OptionError(f"No such option: {name}")
+
+    monkeypatch.setattr(ibis.formats.pandas, "PANDAS_GE_3", False)
+    for fake_options in (_MissingOption(), SimpleNamespace(future=_MissingOption())):
+        monkeypatch.setattr(pd, "options", fake_options)
+        assert PandasType.from_ibis(dt.string) == np.dtype("O")
