@@ -22,9 +22,12 @@ from ibis.backends.tests.errors import (
     ArrowInvalid,
     ArrowTypeError,
     ClickHouseDatabaseError,
+    ExaCommunicationError,
     ExaQueryError,
+    ExaRequestError,
     GoogleBadRequest,
     ImpalaHiveServer2Error,
+    MySQLDataError,
     MySQLProgrammingError,
     OracleDatabaseError,
     PolarsInvalidOperationError,
@@ -1332,6 +1335,55 @@ def test_memtable_construct_from_pyarrow(backend, con, monkeypatch):
     backend.assert_frame_equal(
         t.order_by("a").execute().fillna(pd.NA), pa_t.to_pandas().fillna(pd.NA)
     )
+
+
+def test_memtable_construct_from_pyarrow_with_numeric_nulls(con):
+    large = 2**60 + 1  # float64 rounds it to 2**60
+    t = ibis.memtable(pa.table({"i": [large, None, 3], "f": [1.5, None, 2.5]}))
+
+    assert con.execute(t.filter(t.i == large).count()) == 1
+    assert con.execute(t.filter(t.i.isnull()).count()) == 1
+    assert con.execute(t.filter(t.f.isnull()).count()) == 1
+    assert con.execute(t.f.sum()) == 4.0
+
+
+@pytest.mark.notyet(
+    ["druid", "materialize", "oracle", "pyspark", "singlestoredb"],
+    raises=AssertionError,
+    reason="the backend gets NaN as NULL",
+)
+@pytest.mark.notyet(
+    ["flink", "impala", "mssql", "mysql"],
+    raises=(
+        ImpalaHiveServer2Error,
+        MySQLDataError,
+        NotImplementedError,
+        PyODBCProgrammingError,
+    ),
+    reason="the backend rejects NaN",
+)
+@pytest.mark.notyet(
+    ["exasol"],
+    raises=(AssertionError, ExaCommunicationError, ExaRequestError),
+    reason="no NaN values",
+)
+@pytest.mark.never(["sqlite"], raises=AssertionError, reason="stores NaN as NULL")
+def test_memtable_construct_from_pyarrow_keeps_nulls_and_nans_apart(con):
+    t = ibis.memtable(pa.table({"f": [1.5, None, float("nan")]}))
+
+    assert con.execute(t.filter(t.f == 1.5).count()) == 1
+    assert con.execute(t.filter(t.f.isnull()).count()) == 1
+    assert con.execute(t.filter(t.f.isnan()).count()) == 1
+
+
+def test_memtable_construct_from_pyarrow_with_pandas_index(con):
+    df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    t = ibis.memtable(pa.Table.from_pandas(df.set_index("a")))
+
+    # the index is a normal column of the pyarrow table
+    assert t.schema() == ibis.schema({"b": "string", "a": "int64"})
+    assert list(con.execute(t).columns) == ["b", "a"]
+    assert con.execute(t.filter(t.b == "z").a.sum()) == 3
 
 
 @pytest.mark.notimpl(

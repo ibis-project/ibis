@@ -28,9 +28,13 @@ except ImportError:
     )
 
 try:
-    from pyexasol.exceptions import ExaQueryError
+    from pyexasol.exceptions import (
+        ExaCommunicationError,
+        ExaQueryError,
+        ExaRequestError,
+    )
 except ImportError:
-    ExaQueryError = None
+    ExaCommunicationError = ExaQueryError = ExaRequestError = None
 
 try:
     from pyspark.sql.utils import AnalysisException as PySparkAnalysisException
@@ -159,11 +163,14 @@ except ImportError:
     ) = PsycoPgUndefinedObject = PsycoPgArraySubscriptError = None
 
 try:
+    from adbc_driver_manager import DataError as MySQLDataError
     from adbc_driver_manager import NotSupportedError as MySQLNotSupportedError
     from adbc_driver_manager import OperationalError as MySQLOperationalError
     from adbc_driver_manager import ProgrammingError as MySQLProgrammingError
 except ImportError:
-    MySQLNotSupportedError = MySQLProgrammingError = MySQLOperationalError = None
+    MySQLDataError = MySQLNotSupportedError = MySQLProgrammingError = (
+        MySQLOperationalError
+    ) = None
 
 try:
     from singlestoredb.exceptions import (
