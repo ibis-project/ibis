@@ -1506,14 +1506,6 @@ def test_select_distinct_order_by(backend, alltypes, df):
     backend.assert_frame_equal(res, sol)
 
 
-# ideally this should work, but fixing the order by + distinct problem
-# introduces another projection which is_star_selection to be false in the new
-# outer query
-@pytest.mark.notimpl(
-    "datafusion",
-    raises=Exception,
-    reason="bug in datafusion; it's confused by aliasing that swaps column names",
-)
 def test_select_distinct_order_by_alias(backend, con):
     df = pd.DataFrame({"x": [1, 2, 3, 3], "y": [10, 9, 8, 8]})
     expr = ibis.memtable(df).select(y="x", x="y").distinct().order_by("x", "y")
@@ -1526,10 +1518,28 @@ def test_select_distinct_order_by_alias(backend, con):
     backend.assert_frame_equal(res, sol)
 
 
+def test_select_distinct_order_by_alias_shadowing_sort_key(con):
+    t = ibis.memtable({"x": [1, 2, 3], "y": [30, 20, 10]})
+    expr = t.order_by("y").select(y="x").distinct()
+    assert sorted(con.to_pandas(expr).y) == [1, 2, 3]
+
+
 def test_select_distinct_order_by_expr(backend, alltypes, df):
     res = alltypes.select("int_col").distinct().order_by(-_.int_col).to_pandas()
     sol = df[["int_col"]].drop_duplicates().sort_values("int_col", ascending=False)
     backend.assert_frame_equal(res, sol)
+
+
+def test_select_distinct_order_by_filter_on_unselected(backend, alltypes, df):
+    expr = (
+        alltypes.filter(alltypes.id > 100)
+        .select("int_col", b=alltypes.bigint_col + 1)
+        .distinct()
+        .order_by("int_col")
+    )
+    sol = df[df.id > 100].assign(b=df.bigint_col + 1)[["int_col", "b"]]
+    sol = sol.drop_duplicates().sort_values("int_col")
+    backend.assert_frame_equal(expr.to_pandas(), sol)
 
 
 @pytest.mark.notimpl(
