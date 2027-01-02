@@ -1022,7 +1022,11 @@ class BigQueryCompiler(SQLGlotCompiler):
 
     def visit_DropColumns(self, op, *, parent, columns_to_drop):
         quoted = self.quoted
-        excludes = [sg.column(column, quoted=quoted) for column in columns_to_drop]
+        excludes = [
+            sg.column(column, quoted=quoted)
+            for column in op.parent.schema.names
+            if column in columns_to_drop
+        ]
         star = sge.Star(**{EXCEPT_ARG: excludes})
         table = sg.to_identifier(parent.alias_or_name, quoted=quoted)
         column = sge.Column(this=star, table=table)
