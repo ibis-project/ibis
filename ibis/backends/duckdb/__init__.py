@@ -34,6 +34,7 @@ from ibis.backends import (
 from ibis.backends.sql import SQLBackend
 from ibis.backends.sql.compilers._compat import Drop
 from ibis.backends.sql.compilers.base import STAR, AlterTable, C, RenameTable
+from ibis.backends.sql.compilers.duckdb import NATIVE_GEOMETRY
 from ibis.expr.operations.udf import InputType
 
 if TYPE_CHECKING:
@@ -200,7 +201,8 @@ class Backend(
 
             self._run_pre_execute_hooks(table)
 
-            query = self.compiler.to_sqlglot(table)
+            with self._native_geometry():
+                query = self.compiler.to_sqlglot(table)
         else:
             query = None
 
@@ -435,7 +437,10 @@ class Backend(
             ("md:", "motherduck:", ":memory:")
         ):
             database = Path(database).absolute()
-        self.con = duckdb.connect(str(database), config=config, read_only=read_only)
+        # DuckDB 2.0 rejects non-bool values for read_only (e.g. 1 from a URL)
+        self.con = duckdb.connect(
+            str(database), config=config, read_only=bool(read_only)
+        )
         self._post_connect(extensions)
 
     @util.experimental
@@ -476,6 +481,28 @@ class Backend(
             self.settings["python_enable_replacements"] = False
 
         self._record_batch_readers_consumed = {}
+
+    @contextlib.contextmanager
+    def _native_geometry(self):
+        """Compile without converting geometry to WKB, on DuckDB 1.5 and later.
+
+        Use this when DuckDB consumes the result itself. From 1.5 it no longer
+        treats WKB as GEOMETRY there: file writers store plain bytes, and on
+        1.5 inserting into a GEOMETRY column fails.
+        """
+        token = NATIVE_GEOMETRY.set(vparse(duckdb.__version__) >= vparse("1.5"))
+        try:
+            yield
+        finally:
+            NATIVE_GEOMETRY.reset(token)
+
+    def _build_insert_from_table(self, **kwargs):
+        with self._native_geometry():
+            return super()._build_insert_from_table(**kwargs)
+
+    def _build_upsert_from_table(self, **kwargs):
+        with self._native_geometry():
+            return super()._build_upsert_from_table(**kwargs)
 
     def _load_extensions(
         self, extensions: list[str], force_install: bool = False
@@ -1383,29 +1410,15 @@ class Backend(
         chunk_size
             The number of rows to fetch per batch
         """
-        import pyarrow as pa
         import pyarrow_hotfix  # noqa: F401
 
-        self._run_pre_execute_hooks(expr)
-        table = expr.as_table()
-        sql = self.compile(table, limit=limit, params=params)
-
-        if vparse(self.version) >= vparse("2"):
-            # DuckDB 2.0 removed `fetch_record_batch` from DB-API results
-            result = self.con.sql(sql)
-
-            def batch_producer(rel):
-                yield from rel.to_arrow_reader(chunk_size)
-
+        rel = self._to_duckdb_relation(expr, params=params, limit=limit)
+        if hasattr(rel, "to_arrow_reader"):
+            # DuckDB 1.5.x: fetch_record_batch is deprecated and causes ABI errors
+            return rel.to_arrow_reader(batch_size=chunk_size)
         else:
-            result = self.raw_sql(sql)
-
-            def batch_producer(cur):
-                yield from cur.fetch_record_batch(rows_per_batch=chunk_size)
-
-        return pa.ipc.RecordBatchReader.from_batches(
-            expr.as_table().schema().to_pyarrow(), batch_producer(result)
-        )
+            # DuckDB 1.4.x: fetch_arrow_reader accepts a positional batch_size
+            return rel.fetch_arrow_reader(chunk_size)
 
     def to_pyarrow(
         self,
@@ -1546,7 +1559,8 @@ class Backend(
         >>> con.to_parquet(penguins, tempfile.mkdtemp(), partition_by=("year", "island"))
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params)
+        with self._native_geometry():
+            query = self.compile(expr, params=params)
         args = ["FORMAT 'parquet'", *(f"{k.upper()} {v!r}" for k, v in kwargs.items())]
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
         with self._safe_raw_sql(copy_cmd):
@@ -1625,6 +1639,17 @@ class Backend(
         kwargs
             Additional keyword arguments passed to the DuckDB `COPY` command.
 
+        Notes
+        -----
+        On DuckDB 2.0 and later, coordinates are written as (x, y), including
+        for coordinate reference systems whose authority axis order is
+        (latitude, longitude) such as EPSG:4326. This is done by enabling
+        DuckDB's `geometry_always_xy` setting for the duration of the write,
+        unless you have already set it yourself.
+
+        Before DuckDB 2.0, some formats (for example KML) write the
+        coordinates swapped when given such a coordinate reference system.
+
         Examples
         --------
         >>> import os
@@ -1633,32 +1658,22 @@ class Backend(
         >>> ibis.options.interactive = True
         >>> from ibis import _
 
-        Load some geospatial data
+        Load some geospatial data, where the `geom` column holds the geometries
 
         >>> con = ibis.duckdb.connect()
         >>> zones = ibis.examples.zones.fetch(backend=con)
-        >>> zones[["zone", "geom"]].head()
-        ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-        ┃ zone                                  ┃ geom                                 ┃
-        ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-        │ string                                │ geospatial:geometry                  │
-        ├───────────────────────────────────────┼──────────────────────────────────────┤
-        │                                       │ <POLYGON ((933100.918 192536.086,    │
-        │ Newark Airport                        │ 933091.011 192572.175, 933088.585    │
-        │                                       │ 192604.9...>                         │
-        │                                       │ <MULTIPOLYGON (((1033269.244         │
-        │ Jamaica Bay                           │ 172126.008, 1033439.643 170883.946,  │
-        │                                       │ 1033473.265...>                      │
-        │                                       │ <POLYGON ((1026308.77 256767.698,    │
-        │ Allerton/Pelham Gardens               │ 1026495.593 256638.616, 1026567.23   │
-        │                                       │ 256589....>                          │
-        │                                       │ <POLYGON ((992073.467 203714.076,    │
-        │ Alphabet City                         │ 992068.667 203711.502, 992061.716    │
-        │                                       │ 203711.7...>                         │
-        │                                       │ <POLYGON ((935843.31 144283.336,     │
-        │ Arden Heights                         │ 936046.565 144173.418, 936387.922    │
-        │                                       │ 143967.75...>                        │
-        └───────────────────────────────────────┴──────────────────────────────────────┘
+        >>> zones[["zone", "borough", "LocationID"]].head()
+        ┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┓
+        ┃ zone                    ┃ borough       ┃ LocationID ┃
+        ┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━┩
+        │ string                  │ string        │ int32      │
+        ├─────────────────────────┼───────────────┼────────────┤
+        │ Newark Airport          │ EWR           │          1 │
+        │ Jamaica Bay             │ Queens        │          2 │
+        │ Allerton/Pelham Gardens │ Bronx         │          3 │
+        │ Alphabet City           │ Manhattan     │          4 │
+        │ Arden Heights           │ Staten Island │          5 │
+        └─────────────────────────┴───────────────┴────────────┘
 
         Write to a GeoJSON file
 
@@ -1679,7 +1694,8 @@ class Backend(
         ...     )
         """
         self._run_pre_execute_hooks(expr)
-        query = self.compile(expr, params=params, limit=limit)
+        with self._native_geometry():
+            query = self.compile(expr, params=params, limit=limit)
 
         args = ["FORMAT GDAL", f"DRIVER '{format}'"]
 
@@ -1692,8 +1708,35 @@ class Backend(
 
         copy_cmd = f"COPY ({query}) TO {str(path)!r} ({', '.join(args)})"
 
-        with self._safe_raw_sql(copy_cmd):
+        with self._geometry_always_xy(), self._safe_raw_sql(copy_cmd):
             pass
+
+    @contextlib.contextmanager
+    def _geometry_always_xy(self):
+        """Write geometries to GDAL with (x, y) axis order for the duration of the block.
+
+        DuckDB 2.0 refuses to write geometries that have a CRS through GDAL
+        unless `geometry_always_xy` is set explicitly. Without it, GDAL reads
+        the coordinates in the CRS's authority axis order (latitude, longitude
+        for EPSG:4326), which swaps them in some formats such as KML. Ibis
+        geometries are always (x, y), so enable the setting for the write,
+        unless the user has already chosen a value.
+        """
+        if vparse(duckdb.__version__) < vparse("2"):
+            # the setting doesn't exist before DuckDB 2.0
+            yield
+            return
+
+        # the setting is defined by the spatial extension
+        self._load_extensions(["spatial"])
+        user_has_chosen = self.settings["geometry_always_xy"] is not None
+        if not user_has_chosen:
+            self.con.execute("SET geometry_always_xy = true")
+        try:
+            yield
+        finally:
+            if not user_has_chosen:
+                self.con.execute("RESET geometry_always_xy")
 
     @util.experimental
     def to_json(
