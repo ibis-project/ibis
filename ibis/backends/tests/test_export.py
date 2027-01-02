@@ -486,6 +486,57 @@ def test_to_pyarrow_decimal(backend, dtype, pyarrow_dtype):
     assert isinstance(result.type, pyarrow_dtype)
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        param(
+            "int64",
+            marks=pytest.mark.notyet(
+                ["flink", "impala", "pyspark", "singlestoredb"],
+                raises=AssertionError,
+                reason="the values go through pandas, which turns integers next to a null into floats",
+            ),
+        ),
+        param(
+            "decimal(20, 0)",
+            marks=[
+                pytest.mark.notyet(
+                    ["sqlite"],
+                    raises=AssertionError,
+                    reason="a cast to decimal is a cast to REAL, which is a float",
+                ),
+                pytest.mark.notyet(
+                    ["druid"], raises=AssertionError, reason="decimals come as floats"
+                ),
+            ],
+        ),
+    ],
+)
+def test_to_pyarrow_large_number_next_to_null(con, dtype):
+    large = 2**53 + 1  # the first integer that a float64 can't hold
+    t = ibis.memtable({"x": [large, 0]})
+    expr = t.x.cast(dtype).nullif(0)
+    assert set(con.to_pyarrow(expr).to_pylist()) == {large, None}
+
+
+@pytest.mark.notyet(
+    ["sqlite"],
+    raises=AssertionError,
+    reason="a cast to decimal is a cast to REAL, which is a float",
+)
+@pytest.mark.notyet(
+    ["druid", "materialize", "mssql", "oracle", "postgres", "risingwave", "trino"],
+    raises=AssertionError,
+    reason="the rows go through pandas with coerce_float=True, which turns decimals into floats",
+)
+def test_execute_large_decimal_next_to_null(con):
+    large = 2**53 + 1  # the first integer that a float64 can't hold
+    t = ibis.memtable({"x": [large, 0]})
+    result = con.execute(t.x.cast("decimal(20, 0)").nullif(0))
+    assert result.dropna().tolist() == [large]
+    assert result.isna().sum() == 1
+
+
 @pytest.mark.notyet(
     [
         "flink",
