@@ -423,8 +423,8 @@ class TestSingleStoreDBConverter:
         result = SingleStoreDBPandasData.convert_Date(series, dt.date, None)
 
         assert not pd.isna(result.iloc[0])
-        assert pd.isna(result.iloc[1])  # Zero date should become None
-        assert pd.isna(result.iloc[2])
+        assert result.iloc[1] is None  # Zero date should become None
+        assert result.iloc[2] is None
 
     def test_convert_json_values(self):
         """Test JSON value conversion."""
@@ -438,7 +438,7 @@ class TestSingleStoreDBConverter:
         assert result.iloc[0] == {"key": "value"}
         assert result.iloc[1] == {"number": 42}
         assert result.iloc[2] == "invalid json"  # Invalid JSON returns as string
-        assert pd.isna(result.iloc[3])
+        assert result.iloc[3] is None
 
     def test_convert_binary_values(self):
         """Test binary value conversion including VECTOR type support."""
@@ -457,21 +457,42 @@ class TestSingleStoreDBConverter:
         assert result.iloc[0] == b"binary_data"
         assert result.iloc[1] == bytes.fromhex("48656c6c6f")
         assert result.iloc[2] == b"Hello"
-        assert pd.isna(result.iloc[3])
+        assert result.iloc[3] is None
+
+    @pytest.mark.parametrize(
+        ("converter", "dtype", "value"),
+        [
+            ("convert_Time", dt.time, "10:30:45"),
+            ("convert_JSON", dt.json, '{"a": 1}'),
+            ("convert_Binary", dt.binary, "48656c6c6f"),
+        ],
+        ids=["time", "json", "binary"],
+    )
+    def test_convert_null_in_string_column(self, converter, dtype, value):
+        """Test that a NULL next to strings is None on every pandas version."""
+        import pandas as pd
+
+        # a column of strings and NULLs has a string dtype on pandas >= 3
+        series = pd.Series([value, None])
+
+        result = getattr(SingleStoreDBPandasData, converter)(series, dtype, None)
+
+        assert result.iloc[1] is None
 
     def test_convert_decimal_null_handling(self):
         """Test DECIMAL conversion handles NULL values."""
         import pandas as pd
 
-        series = pd.Series(["123.45", "", "67.89", None], dtype=object)
+        # a column of strings and NULLs, with the dtype that pandas infers for it
+        series = pd.Series(["123.45", "", "67.89", None])
 
         result = SingleStoreDBPandasData.convert_Decimal(series, dt.decimal, None)
 
         # Empty string should be converted to None for nullable decimals
         assert not pd.isna(result.iloc[0])
-        assert pd.isna(result.iloc[1])  # Empty string as NULL
+        assert result.iloc[1] is None  # Empty string as NULL
         assert not pd.isna(result.iloc[2])
-        assert pd.isna(result.iloc[3])
+        assert result.iloc[3] is None
 
     def test_handle_null_value_method(self):
         """Test the general null value handler."""

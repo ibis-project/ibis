@@ -125,7 +125,10 @@ class Backend(
                         # Convert Python object to JSON string
                         return json.dumps(val)
 
-                df[col_name] = df[col_name].map(json_to_string)
+                # a SQL NULL among strings is NaN on pandas >= 3; make it None
+                col = df[col_name]
+                col = col.astype(object).where(col.notna(), None)
+                df[col_name] = col.map(json_to_string)
 
         # Convert to PyArrow table with proper type conversion
         table = pa.Table.from_pandas(
@@ -752,6 +755,8 @@ class Backend(
         import sqlglot as sg
         import sqlglot.expressions as sge
 
+        from ibis.formats.pandas import strings_as_objects
+
         schema = op.schema
         if null_columns := schema.null_fields:
             raise com.IbisTypeError(
@@ -781,7 +786,7 @@ class Backend(
         )
         create_stmt_sql = create_stmt.sql(dialect)
 
-        df = op.data.to_frame()
+        df = strings_as_objects(op.data.to_frame())
         df = df.replace(float("nan"), None)
 
         # Fix: Convert itertuples result to list for SingleStoreDB compatibility

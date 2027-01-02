@@ -24,6 +24,7 @@ from ibis.backends.pyspark.datatypes import PySparkSchema
 from ibis.backends.tests.base import BackendTest, ServiceBackendTest
 from ibis.backends.tests.data import json_types, topk, win
 from ibis.conftest import IS_SPARK_REMOTE, SPARK_REMOTE
+from ibis.formats.pandas import strings_as_objects
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -145,7 +146,10 @@ class BaseSparkTestConf(abc.ABC):
             )
         ).createOrReplaceTempView("udf_random")
 
-        s.createDataFrame(json_types).createOrReplaceTempView("json_t")
+        # PySpark turns a missing value of the pandas string dtype into "NaN"
+        s.createDataFrame(strings_as_objects(json_types)).createOrReplaceTempView(
+            "json_t"
+        )
         s.createDataFrame(win).createOrReplaceTempView("win")
         s.createDataFrame(topk.to_pandas()).createOrReplaceTempView("topk")
 
