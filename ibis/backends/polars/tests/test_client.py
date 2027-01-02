@@ -82,3 +82,11 @@ def test_compile_with_memtable(con):
     t = ibis.memtable({"a": [1, 2, 3], "b": [4, 5, 6]})
     result = con.compile(t)
     assert isinstance(result, pl.LazyFrame)
+
+
+def test_array_of_collects_in_group_by(con):
+    t = ibis.memtable({"g": [1, 1, 2], "x": [1, 2, 3]})
+    x = t.x.collect(order_by=t.x)
+    expr = t.group_by("g").agg(nested=ibis.array([x, x])).order_by("g")
+    result = con.to_pyarrow(expr)["nested"].to_pylist()
+    assert result == [[[1, 2], [1, 2]], [[3], [3]]]

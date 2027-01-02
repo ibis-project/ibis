@@ -1625,6 +1625,17 @@ def test_array_literal_with_exprs(con, input, expected):
     assert result == expected
 
 
+@pytest.mark.notyet(
+    ["bigquery"], raises=GoogleBadRequest, reason="nested arrays aren't supported"
+)
+def test_array_of_array_columns(con):
+    t = ibis.memtable({"x": [1, 2, 3]})
+    nested = ibis.array([ibis.array([t.x]), ibis.array([t.x + 1])])
+    expr = t.select("x", nested=nested).order_by("x")
+    result = con.to_pyarrow(expr)["nested"].to_pylist()
+    assert result == [[[1], [2]], [[2], [3]], [[3], [4]]]
+
+
 @pytest.mark.notimpl(
     ["datafusion", "postgres", "polars", "risingwave", "flink"],
     raises=com.OperationNotDefinedError,
