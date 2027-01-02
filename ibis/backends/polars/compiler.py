@@ -733,10 +733,40 @@ def sign(op, **kw):
     return arg.sign().cast(typ)
 
 
+def _promote_pow_operand(arg, translated, output_dtype, *, base):
+    """Cast pow inputs so Polars does not wrap in the base dtype.
+
+    Polars evaluates ``pow`` in the base dtype and wraps on overflow. Ibis
+    types an integer power as float64, so an int8 base — a narrowed literal
+    or a column — makes ``2 ** 8`` return ``0``. When the result is float64,
+    cast any integer base to that dtype. An integer exponent can stay an
+    integer once the base is float64. Narrow integer literals used as the
+    exponent are still cast to int64, and narrow float literals are cast to
+    float64 when that matches the result.
+    """
+    dtype = arg.dtype
+    # Do not promote when the result is float32: pandas would cast the
+    # float64 value back and warn if it does not fit.
+    if base and dtype.is_integer() and output_dtype.is_float64():
+        return translated.cast(PolarsType.from_ibis(output_dtype))
+
+    if not isinstance(arg, ops.Literal):
+        return translated
+
+    if dtype.is_integer() and dtype.nbytes < 8:
+        return translated.cast(PolarsType.from_ibis(dt.int64))
+    if dtype.is_floating() and dtype.nbytes < 8 and output_dtype.is_float64():
+        return translated.cast(PolarsType.from_ibis(dt.float64))
+    return translated
+
+
 @translate.register(ops.Power)
 def power(op, **kw):
-    left = translate(op.left, **kw)
-    right = translate(op.right, **kw)
+    # https://github.com/ibis-project/ibis/issues/11740
+    left = _promote_pow_operand(op.left, translate(op.left, **kw), op.dtype, base=True)
+    right = _promote_pow_operand(
+        op.right, translate(op.right, **kw), op.dtype, base=False
+    )
     return left.pow(right)
 
 
