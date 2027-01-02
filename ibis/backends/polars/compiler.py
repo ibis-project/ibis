@@ -310,26 +310,33 @@ def join(op, **kw):
     if how == "positional":
         return pl.concat([left, right], how="horizontal")
 
-    # workaround required for https://github.com/pola-rs/polars/issues/13130
-    prefix = gen_name("on")
-    left_on = {f"{prefix}_{i}": translate(v, **kw) for i, v in enumerate(op.left_on)}
-    right_on = {f"{prefix}_{i}": translate(v, **kw) for i, v in enumerate(op.right_on)}
+    if how == "cross":
+        return left.join(right, how=how)
+
+    # rewrite_join prefixes input fields with a table number. These names
+    # stay local to this join and let Polars recognize shared subplans.
+    left_on = {
+        f"ibis_on_left_{i}": translate(v, **kw) for i, v in enumerate(op.left_on)
+    }
+    right_on = {
+        f"ibis_on_right_{i}": translate(v, **kw) for i, v in enumerate(op.right_on)
+    }
     left = left.with_columns(**left_on)
     right = right.with_columns(**right_on)
-    on = list(left_on.keys())
 
     if how == "right":
         how = "left"
         left, right = right, left
+        left_on, right_on = right_on, left_on
     elif how == "outer":
         how = "full"
-    elif how == "cross":
-        # Cross joins don't use join keys
-        return left.join(right, how=how)
 
-    joined = left.join(right, on=on, how=how, coalesce=False)
-    joined = joined.drop(*on)
-    return joined
+    joined = left.join(
+        right, left_on=list(left_on), right_on=list(right_on), how=how, coalesce=False
+    )
+    if how in ("semi", "anti"):
+        return joined.drop(*left_on)
+    return joined.drop(*left_on, *right_on)
 
 
 @translate.register(PandasAsofJoin)
