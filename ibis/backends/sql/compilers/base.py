@@ -143,6 +143,7 @@ class AggGen:
 
         if order_by and self.supports_order_by:
             *rest, last = args
+            order_by = compiler._sort_keys(order_by)
             out = func(*rest, sge.Order(this=last, expressions=order_by))
         else:
             out = func(*args)
@@ -1217,11 +1218,48 @@ class SQLGlotCompiler(abc.ABC):
             end_side=end_side,
             over="OVER",
         )
-        order = sge.Order(expressions=order_by) if order_by else None
+        order = sge.Order(expressions=self._sort_keys(order_by)) if order_by else None
 
         spec = self._minimize_spec(op, spec)
 
-        return sge.Window(this=func, partition_by=group_by, order=order, spec=spec)
+        return sge.Window(
+            this=func, partition_by=list(group_by), order=order, spec=spec
+        )
+
+    def _sort_keys(self, order_by):
+        """Return the sort keys of a window or of an ordered aggregate.
+
+        SQLGlot doesn't descend into a tuple when it copies or rewrites a tree,
+        so the keys have to be in a list.
+        """
+        if self.dialect.generator_class.NULL_ORDERING_SUPPORTED is not None:
+            return list(order_by)
+
+        # The dialect has no NULLS FIRST/LAST, and NULLs sort lowest. SQLGlot
+        # emulates the other orders with an extra sort key, but not in a window
+        # with a frame, so add the key here; see `Generator.ordered_sql`.
+        keys = []
+        for key in order_by:
+            this = key.this
+            desc = key.args.get("desc")
+            nulls_first = bool(key.args.get("nulls_first"))
+            # an integer literal or a random number is never NULL
+            if nulls_first == bool(desc) and not (
+                this.is_int or isinstance(this, sge.Rand)
+            ):
+                is_null = sge.Case(
+                    ifs=[sge.If(this=this.copy().is_(NULL), true=sge.convert(1))],
+                    default=sge.convert(0),
+                )
+                keys.append(
+                    sge.Ordered(
+                        this=is_null,
+                        desc=nulls_first or None,
+                        nulls_first=not nulls_first,
+                    )
+                )
+            keys.append(sge.Ordered(this=this, desc=desc, nulls_first=not desc))
+        return keys
 
     @staticmethod
     def _minimize_spec(op, spec):

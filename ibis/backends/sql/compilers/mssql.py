@@ -240,7 +240,8 @@ class MSSQLCompiler(SQLGlotCompiler):
         out = self.f.group_concat(arg, sep)
 
         if order_by:
-            out = sge.WithinGroup(this=out, expression=sge.Order(expressions=order_by))
+            order = sge.Order(expressions=self._sort_keys(order_by))
+            out = sge.WithinGroup(this=out, expression=order)
 
         return out
 

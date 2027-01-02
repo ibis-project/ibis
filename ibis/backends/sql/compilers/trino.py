@@ -387,7 +387,7 @@ class TrinoCompiler(SQLGlotCompiler):
 
     def visit_StructColumn(self, op, *, names, values):
         return sge.TryCast(
-            this=sge.Struct(expressions=values),
+            this=sge.Struct(expressions=list(values)),
             to=self.type_mapper.from_ibis(op.dtype),
         )
 

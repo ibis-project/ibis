@@ -378,3 +378,13 @@ def test_rank_no_window_frame(snapshot):
     sql = ibis.to_sql(expr, dialect="mssql")
 
     snapshot.assert_match(sql, "out.sql")
+
+
+def test_condition_reused_as_sort_key(snapshot):
+    # every use of the condition needs its own `<> 0`
+    t = ibis.table(schema=dict(b="boolean", i="int", j="int", s="string"), name="t")
+    key = ibis.ifelse(t.b, t.i, t.j)
+    expr = t.group_by(key=key).agg(s=t.s.group_concat(",", order_by=key))
+    sql = ibis.to_sql(expr, dialect="mssql")
+
+    snapshot.assert_match(sql, "out.sql")

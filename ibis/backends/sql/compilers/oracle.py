@@ -470,11 +470,13 @@ class OracleCompiler(SQLGlotCompiler):
             # and no windowing clause is supported, so set the spec to None.
             spec = None
 
-        order = sge.Order(expressions=order_by) if order_by else None
+        order = sge.Order(expressions=self._sort_keys(order_by)) if order_by else None
 
         spec = self._minimize_spec(op, spec)
 
-        return sge.Window(this=func, partition_by=group_by, order=order, spec=spec)
+        return sge.Window(
+            this=func, partition_by=list(group_by), order=order, spec=spec
+        )
 
     def visit_StringConcat(self, op, *, arg):
         any_args_null = (a.is_(NULL) for a in arg)
@@ -490,7 +492,8 @@ class OracleCompiler(SQLGlotCompiler):
         out = self.f.listagg(arg, sep)
 
         if order_by:
-            out = sge.WithinGroup(this=out, expression=sge.Order(expressions=order_by))
+            order = sge.Order(expressions=self._sort_keys(order_by))
+            out = sge.WithinGroup(this=out, expression=order)
 
         return out
 

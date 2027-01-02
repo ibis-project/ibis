@@ -177,7 +177,7 @@ class MySQLCompiler(SQLGlotCompiler):
             arg = self.if_(where, arg, NULL)
 
         if order_by:
-            arg = sge.Order(this=arg, expressions=order_by)
+            arg = sge.Order(this=arg, expressions=self._sort_keys(order_by))
 
         return sge.GroupConcat(this=arg, separator=sep)
 

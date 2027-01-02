@@ -1242,6 +1242,23 @@ def test_integer_truediv(con):
     assert result == 0.5
 
 
+def test_reused_expression_compiles_independently(backend, alltypes, df):
+    # The compiler shares one SQLGlot node between the uses of an expression,
+    # and SQLGlot rewrites nodes in place while it generates SQL, so it has to
+    # generate from a copy. Here, casting the dividend to a float for `r` must
+    # not move the cast onto the selected `int_col`.
+    expr = alltypes.select("id", r=alltypes.int_col / 2, int_col=alltypes.int_col)
+    # sort client-side: Druid can't order a table by a non-time column
+    result = expr.execute().sort_values("id").reset_index(drop=True)
+    expected = (
+        df[["id", "int_col"]]
+        .assign(r=df.int_col / 2)
+        .sort_values("id")
+        .reset_index(drop=True)[["id", "r", "int_col"]]
+    )
+    backend.assert_frame_equal(result, expected, check_dtype=False)
+
+
 def test_mod(backend, alltypes, df):
     expr = operator.mod(alltypes.smallint_col, alltypes.smallint_col + 1).name("tmp")
 

@@ -510,7 +510,8 @@ $$""",
         out = self.f.array_agg(arg)
 
         if order_by:
-            out = sge.WithinGroup(this=out, expression=sge.Order(expressions=order_by))
+            order = sge.Order(expressions=self._sort_keys(order_by))
+            out = sge.WithinGroup(this=out, expression=order)
 
         return out
 
@@ -542,7 +543,8 @@ $$""",
         out = self.f.listagg(arg, sep)
 
         if order_by:
-            out = sge.WithinGroup(this=out, expression=sge.Order(expressions=order_by))
+            order = sge.Order(expressions=self._sort_keys(order_by))
+            out = sge.WithinGroup(this=out, expression=order)
 
         if where is None:
             return out

@@ -124,8 +124,12 @@ class SQLBackend(BaseBackend):
             sql = query.sql(
                 dialect=self.dialect,
                 pretty=pretty,
-                copy=False,
                 unsupported_level=sg.ErrorLevel.RAISE,
+                # SQLGlot rewrites the tree in place while it generates SQL,
+                # and the compiler shares nodes between the uses of an
+                # expression, so don't switch to copy=False for speed; see
+                # https://github.com/ibis-project/ibis/pull/12256
+                copy=True,
             )
         except sg.UnsupportedError as e:
             raise exc.UnsupportedOperationError(
