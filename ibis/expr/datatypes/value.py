@@ -306,7 +306,14 @@ def normalize(typ, value):
     elif dtype.is_array():
         return tuple(normalize(dtype.value_type, item) for item in value)
     elif dtype.is_map():
-        return frozendict({k: normalize(dtype.value_type, v) for k, v in value.items()})
+        if not isinstance(value, Mapping):
+            raise TypeError(f"Unable to normalize {dtype} from non-mapping {value!r}")
+        return frozendict(
+            {
+                normalize(dtype.key_type, k): normalize(dtype.value_type, v)
+                for k, v in value.items()
+            }
+        )
     elif dtype.is_struct():
         if not isinstance(value, Mapping):
             raise TypeError(f"Unable to normalize {dtype} from non-mapping {value!r}")
